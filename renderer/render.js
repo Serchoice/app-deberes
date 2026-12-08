@@ -1,0 +1,116 @@
+// Convierte un material (JSON de la IA) en HTML. Se usa en la pantalla y para
+// exportar a PDF A4. Funciona en el navegador (window.Render) y en Node.
+(function (root) {
+  const SELLO = 'EstudIA · Sello Sergio Moral';
+
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
+  function parrafos(t) {
+    return String(t || '').split(/\n{1,}/).map((p) => p.trim()).filter(Boolean)
+      .map((p) => `<p>${esc(p)}</p>`).join('');
+  }
+
+  const NOMBRES = { resumen: 'Resumen', esquema: 'Esquema', ejercicios: 'Hoja de ejercicios', examen: 'Examen' };
+
+  function preguntaHTML(p, i, conHueco) {
+    let cuerpo = '';
+    if (p.tipo === 'opcion_multiple' || p.tipo === 'verdadero_falso') {
+      cuerpo = `<ul class="opciones">${(p.opciones || []).map((o, j) =>
+        `<li><span class="casilla"></span> ${String.fromCharCode(97 + j)}) ${esc(o)}</li>`).join('')}</ul>`;
+    } else if (p.tipo === 'pronunciacion') {
+      cuerpo = `<p class="pron">🔊 Lee en voz alta: <b>${esc(p.enunciado)}</b>${p.pista ? ` <i>(${esc(p.pista)})</i>` : ''}</p>`;
+    } else if (conHueco) {
+      cuerpo = '<div class="lineas"><div></div><div></div></div>';
+    }
+    const enun = p.tipo === 'pronunciacion' ? 'Pronunciación' : esc(p.enunciado);
+    return `<li class="pregunta"><div class="enun">${enun}</div>${cuerpo}</li>`;
+  }
+
+  function solucionesHTML(preguntas) {
+    return `<section class="soluciones"><h2>Soluciones</h2><ol>${preguntas.map((p) =>
+      `<li><b>${esc(p.respuesta_correcta)}</b>${p.explicacion ? ` — ${esc(p.explicacion)}` : ''}</li>`).join('')}</ol></section>`;
+  }
+
+  // opciones: { conSoluciones, alumno, modoMuestra }
+  function materialHTML(mat, opciones = {}) {
+    const d = mat.datos || mat;
+    const tipo = mat.tipo || 'resumen';
+    const partes = [];
+    partes.push(`<header class="cab"><div><div class="tipo">${esc(NOMBRES[tipo] || 'Material')}${d.materia ? ' · ' + esc(d.materia) : ''}</div>
+      <h1>${esc(d.titulo || 'Material de estudio')}</h1></div>
+      <div class="datos">${opciones.alumno ? `Alumno/a: <b>${esc(opciones.alumno)}</b><br>` : ''}${d.nivel ? esc(d.nivel) + '<br>' : ''}
+      ${tipo === 'examen' ? 'Fecha: ____________<br>Nota: ______' : ''}</div></header>`);
+
+    if (d.introduccion) partes.push(`<div class="intro">${parrafos(d.introduccion)}</div>`);
+
+    for (const s of d.secciones || []) {
+      partes.push(`<section class="seccion"><h2>${esc(s.titulo)}</h2>${parrafos(s.texto)}
+        ${(s.puntos_clave || []).length ? `<div class="clave"><b>Para recordar</b><ul>${s.puntos_clave.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}</section>`);
+    }
+
+    if ((d.esquema || []).length) {
+      partes.push(`<section class="esquema"><h2>Esquema</h2><ul class="arbol">${d.esquema.map((e) =>
+        `<li><span class="idea">${esc(e.idea)}</span>${(e.subideas || []).length ? `<ul>${e.subideas.map((s) => `<li>${esc(s)}</li>`).join('')}</ul>` : ''}</li>`).join('')}</ul></section>`);
+    }
+
+    if ((d.vocabulario || []).length) {
+      partes.push(`<section class="vocab"><h2>Vocabulario</h2><dl>${d.vocabulario.map((v) =>
+        `<dt>${esc(v.termino)}</dt><dd>${esc(v.definicion)}</dd>`).join('')}</dl></section>`);
+    }
+
+    const preguntas = d.preguntas || [];
+    if (preguntas.length) {
+      const titulo = tipo === 'resumen' ? 'Repaso rápido' : tipo === 'examen' ? 'Preguntas' : 'Ejercicios';
+      partes.push(`<section class="preguntas"><h2>${titulo}</h2><ol>${preguntas.map((p, i) => preguntaHTML(p, i, true)).join('')}</ol></section>`);
+      if (opciones.conSoluciones) partes.push(solucionesHTML(preguntas));
+    }
+
+    if (d.consejo_final) partes.push(`<div class="consejo">💡 ${esc(d.consejo_final)}</div>`);
+    if (opciones.modoMuestra) partes.push('<div class="muestra">VERSIÓN DE MUESTRA</div>');
+    return partes.join('\n');
+  }
+
+  const CSS_IMPRESION = `
+    @page { size: A4; margin: 16mm 15mm 18mm 15mm; }
+    * { box-sizing: border-box; }
+    body { font-family: "Segoe UI", Arial, sans-serif; font-size: 11.5pt; color: #1d2433; line-height: 1.45; margin: 0; }
+    h1 { font-size: 20pt; margin: 2px 0 0; color: #2457c5; }
+    h2 { font-size: 14pt; color: #2457c5; border-bottom: 2px solid #9fb8ef; padding-bottom: 2px; margin: 16px 0 8px; page-break-after: avoid; }
+    .cab { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 3px solid #2457c5; padding-bottom: 6px; margin-bottom: 10px; }
+    .tipo { font-size: 10pt; text-transform: uppercase; letter-spacing: 1px; color: #e0731a; font-weight: 700; }
+    .datos { font-size: 9.5pt; text-align: right; }
+    .intro { background: #eef3ff; border-radius: 6px; padding: 6px 12px; }
+    .clave { background: #fff6e5; border-left: 4px solid #e0a01a; padding: 4px 10px; margin: 6px 0; page-break-inside: avoid; }
+    .clave ul { margin: 2px 0; }
+    .arbol > li { margin-bottom: 6px; page-break-inside: avoid; }
+    .idea { font-weight: 700; color: #1b7a4b; }
+    dl { display: grid; grid-template-columns: max-content 1fr; gap: 3px 12px; }
+    dt { font-weight: 700; }
+    dd { margin: 0; }
+    .pregunta { margin-bottom: 10px; page-break-inside: avoid; }
+    .enun { font-weight: 600; }
+    .opciones { list-style: none; padding-left: 8px; margin: 4px 0; }
+    .casilla { display: inline-block; width: 11px; height: 11px; border: 1.5px solid #333; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+    .lineas { width: 95%; } .lineas div { border-bottom: 1px dotted #777; height: 22px; }
+    .soluciones { page-break-before: always; font-size: 10.5pt; }
+    .consejo { margin-top: 14px; padding: 8px 12px; border: 2px dashed #1b7a4b; border-radius: 8px; }
+    .muestra { position: fixed; top: 45%; left: 10%; font-size: 60pt; color: rgba(200,0,0,.15); transform: rotate(-30deg); }
+    .pie { position: fixed; bottom: -10mm; left: 0; right: 0; font-size: 8pt; color: #777; text-align: center; }
+    body.bn, body.bn * { color: #000 !important; background: #fff !important; border-color: #000 !important; }
+    body.bn .muestra { color: rgba(0,0,0,.15) !important; background: transparent !important; }
+  `;
+
+  function documentoImpresion(mat, opciones = {}) {
+    return `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="author" content="${SELLO}"><title>${esc((mat.datos || mat).titulo || 'Material')}</title>
+      <style>${CSS_IMPRESION}</style></head>
+      <body class="${opciones.color === false ? 'bn' : ''}">${materialHTML(mat, opciones)}</body></html>`;
+  }
+
+  const api = { materialHTML, documentoImpresion, esc, SELLO, NOMBRES };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.Render = api;
+})(this);

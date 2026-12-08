@@ -1,0 +1,149 @@
+// Generación de material de estudio con Claude (API de Anthropic).
+// Se pide una salida JSON con esquema fijo, para poder mostrarla, exportarla
+// a PDF/Word y convertirla en examen online.
+const SDK = require('@anthropic-ai/sdk');
+const Anthropic = SDK.default || SDK.Anthropic || SDK;
+
+const MODELO = 'claude-opus-5-5';
+
+const TIPOS = {
+  resumen: 'un RESUMEN PARA ESTUDIAR, dividido en secciones claras con las ideas clave, definiciones y ejemplos',
+  esquema: 'un ESQUEMA para estudiar: ideas principales y sus subideas, jerarquizado y fácil de memorizar',
+  ejercicios: 'una HOJA DE EJERCICIOS variada (entre 10 y 15 preguntas) para practicar el contenido, de menos a más dificultad',
+  examen: 'un EXAMEN tipo prueba de clase (entre 8 y 12 preguntas) que evalúe los objetivos del tema',
+};
+
+const str = { type: 'string' };
+const arr = (items) => ({ type: 'array', items });
+const obj = (properties) => ({
+  type: 'object', properties, required: Object.keys(properties), additionalProperties: false,
+});
+
+const ESQUEMA = obj({
+  titulo: str,
+  materia: str,
+  nivel: str,
+  introduccion: str,
+  secciones: arr(obj({ titulo: str, texto: str, puntos_clave: arr(str) })),
+  esquema: arr(obj({ idea: str, subideas: arr(str) })),
+  vocabulario: arr(obj({ termino: str, definicion: str })),
+  preguntas: arr(obj({
+    tipo: { type: 'string', enum: ['opcion_multiple', 'verdadero_falso', 'respuesta_corta', 'rellenar_hueco', 'pronunciacion'] },
+    enunciado: str,
+    opciones: arr(str),
+    respuesta_correcta: str,
+    respuestas_aceptadas: arr(str),
+    pista: str,
+    explicacion: str,
+  })),
+  consejo_final: str,
+});
+
+function systemPrompt(perfil) {
+  return [
+    'Eres un profesor experto en todas las materias de Educación Primaria, ESO y Bachillerato del sistema educativo español (LOMLOE):',
+    'matemáticas, lengua castellana y literatura, inglés, ciencias de la naturaleza, ciencias sociales, geografía e historia, física y química, biología, valenciano/catalán/gallego/euskera cuando proceda, música, plástica, religión/valores, tecnología, etc.',
+    'Tu trabajo es analizar a fondo el material que te da el alumno y convertirlo en material de estudio fiel a ese contenido.',
+    `El alumno se llama ${perfil.nombre}, tiene ${perfil.edad} años y cursa aproximadamente ${perfil.curso}.`,
+    'Adapta SIEMPRE el vocabulario, la longitud de las frases, los ejemplos y la dificultad a esa edad.',
+    perfil.edad <= 9
+      ? 'Es un niño pequeño: frases muy cortas, palabras sencillas, ejemplos de la vida diaria, tono cariñoso y motivador.'
+      : perfil.edad <= 12
+        ? 'Usa frases claras y ejemplos cercanos; introduce el vocabulario técnico explicándolo.'
+        : 'Puedes usar vocabulario técnico de la materia, con rigor, pero de forma clara.',
+    'Escribe en español de España. Si la materia es inglés, los enunciados y explicaciones van en español y el contenido de práctica en inglés.',
+    'No inventes contenidos que no estén en el material salvo para dar ejemplos o explicaciones; si algo no se lee bien, ignóralo.',
+    'Formato de la respuesta: rellena el JSON del esquema. Rellena solo los campos que correspondan al tipo pedido y deja el resto como lista vacía o texto vacío.',
+    'Reglas de las preguntas:',
+    '- opcion_multiple: 3 o 4 opciones en "opciones"; "respuesta_correcta" es el texto exacto de la opción correcta.',
+    '- verdadero_falso: opciones ["Verdadero","Falso"]; respuesta_correcta es "Verdadero" o "Falso".',
+    '- respuesta_corta y rellenar_hueco: respuesta breve (una palabra, número o frase corta); en "respuestas_aceptadas" pon variantes válidas (sin tilde, con/sin artículo, número en cifra y en letra...). En rellenar_hueco marca el hueco con "____".',
+    '- pronunciacion: SOLO en inglés. "enunciado" es la frase o palabra en inglés que el alumno debe repetir en voz alta, "respuesta_correcta" esa misma frase, y "pista" su traducción al español.',
+    '- "explicacion": explica de forma sencilla POR QUÉ esa es la respuesta correcta, como se lo explicarías a un alumno que no lo ha entendido.',
+    '- "pista": una ayuda que no regale la respuesta.',
+  ].join('\n');
+}
+
+function peticion(tipo, perfil, opciones) {
+  const partes = [`Con el material adjunto, prepara ${TIPOS[tipo] || TIPOS.resumen}.`];
+  if (opciones.materia) partes.push(`Materia: ${opciones.materia}.`);
+  if (opciones.indicaciones) partes.push(`Indicaciones del alumno o de sus padres: ${opciones.indicaciones}`);
+  if (tipo === 'resumen') partes.push('Rellena "introduccion", "secciones", "vocabulario" y "consejo_final". Añade además 3 preguntas rápidas de repaso en "preguntas".');
+  if (tipo === 'esquema') partes.push('Rellena "esquema" (y "vocabulario" si hay términos clave).');
+  if (tipo === 'ejercicios' || tipo === 'examen') {
+    partes.push('Rellena "preguntas" mezclando tipos de pregunta adecuados a la materia y a la edad.');
+    if (/ingl|english/i.test(opciones.materia || '')) partes.push('Como es inglés, incluye 2 o 3 preguntas de tipo "pronunciacion" con frases del tema.');
+  }
+  return partes.join('\n');
+}
+
+function crearCliente(apiKey) {
+  if (!apiKey) throw new Error('Falta la clave de la API de Claude. Ve a Ajustes (zona de padres) y pégala.');
+  return new Anthropic({ apiKey, maxRetries: 3, timeout: 10 * 60 * 1000 });
+}
+
+async function llamar(client, body, conFallback) {
+  const params = conFallback
+    ? { ...body, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }
+    : body;
+  const stream = client.beta.messages.stream(params);
+  return stream.finalMessage();
+}
+
+async function generarMaterial({ apiKey, perfil, tipo, bloques, opciones = {} }) {
+  const client = crearCliente(apiKey);
+  const body = {
+    model: MODELO,
+    max_tokens: 32000,
+    system: systemPrompt(perfil),
+    output_config: { effort: 'medium', format: { type: 'json_schema', schema: ESQUEMA } },
+    messages: [{ role: 'user', content: [...bloques, { type: 'text', text: peticion(tipo, perfil, opciones) }] }],
+  };
+
+  let msg;
+  try {
+    msg = await llamar(client, body, true);
+  } catch (e) {
+    // Si la cuenta no admite el modelo de respaldo, se repite sin él.
+    if (e && e.status === 400 && /fallback/i.test(String(e.message))) msg = await llamar(client, body, false);
+    else throw traducirError(e);
+  }
+
+  if (msg.stop_reason === 'refusal') throw new Error('La IA no ha podido procesar este material. Prueba con otras páginas.');
+  if (msg.stop_reason === 'max_tokens') throw new Error('El material es demasiado largo para hacerlo de una vez. Prueba con menos páginas.');
+  const texto = msg.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
+  let datos;
+  try { datos = JSON.parse(texto); } catch (_) { throw new Error('La respuesta de la IA llegó incompleta. Vuelve a intentarlo.'); }
+  return limpiar(datos);
+}
+
+function limpiar(d) {
+  d.secciones = d.secciones || [];
+  d.esquema = d.esquema || [];
+  d.vocabulario = d.vocabulario || [];
+  d.preguntas = (d.preguntas || []).filter((p) => p.enunciado && (p.respuesta_correcta || p.tipo === 'pronunciacion'));
+  for (const p of d.preguntas) {
+    if (p.tipo === 'verdadero_falso' && (!p.opciones || p.opciones.length < 2)) p.opciones = ['Verdadero', 'Falso'];
+    if (p.tipo === 'opcion_multiple' && p.opciones && !p.opciones.includes(p.respuesta_correcta)) {
+      const i = p.opciones.findIndex((o) => normaliza(o) === normaliza(p.respuesta_correcta));
+      if (i >= 0) p.respuesta_correcta = p.opciones[i]; else p.opciones.push(p.respuesta_correcta);
+    }
+  }
+  return d;
+}
+
+function normaliza(s) {
+  return String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .replace(/[¿?¡!.,;:"'()]/g, '').replace(/\s+/g, ' ').trim();
+}
+
+function traducirError(e) {
+  const s = e && e.status;
+  if (s === 401) return new Error('La clave de la API no es válida. Revísala en Ajustes.');
+  if (s === 429) return new Error('Demasiadas peticiones seguidas. Espera un minuto y repite.');
+  if (s === 413) return new Error('Los archivos son demasiado grandes. Usa menos páginas.');
+  if (e && e.name === 'APIConnectionError') return new Error('No hay conexión a Internet.');
+  return e instanceof Error ? e : new Error(String(e));
+}
+
+module.exports = { generarMaterial, ESQUEMA, systemPrompt, peticion, normaliza, limpiar, MODELO };

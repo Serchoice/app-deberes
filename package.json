@@ -1,0 +1,47 @@
+{
+  "name": "estudia-sergio-moral",
+  "productName": "EstudIA - Sello Sergio Moral",
+  "version": "0.1.0",
+  "description": "App de estudio para Windows: resúmenes, esquemas, ejercicios y exámenes adaptados a la edad del alumno. Sello Sergio Moral.",
+  "author": "Sergio Moral",
+  "license": "UNLICENSED",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/unit.test.js",
+    "dist:win": "electron-builder --win nsis portable",
+    "dist:win-dir": "electron-builder --win dir"
+  },
+  "build": {
+    "appId": "es.sergiomoral.estudia",
+    "productName": "EstudIA - Sello Sergio Moral",
+    "copyright": "© Sergio Moral",
+    "files": [
+      "main.js",
+      "preload.js",
+      "browser-preload.js",
+      "src/**",
+      "renderer/**",
+      "package.json"
+    ],
+    "win": {
+      "target": ["nsis", "portable"],
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "shortcutName": "EstudIA (Sergio Moral)"
+    }
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.18.0",
+    "docx": "^9.16.2",
+    "mammoth": "^1.13.1"
+  },
+  "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0"
+  }
+}

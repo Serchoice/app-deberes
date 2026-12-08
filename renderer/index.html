@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:">
+<title>EstudIA · Sello Sergio Moral</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body class="juvenil">
+
+<!-- ACCESO -->
+<section id="acceso" class="pantalla">
+  <div class="tarjeta centro">
+    <div class="logo">Estud<span>IA</span></div>
+    <div class="sello">Sello Sergio Moral</div>
+    <div id="accesoNuevo" hidden>
+      <p>Bienvenido. Crea la <b>clave del programa</b> (la usarán los padres para entrar y configurarlo).</p>
+      <input type="password" id="claveNueva1" placeholder="Nueva clave (mínimo 4 caracteres)">
+      <input type="password" id="claveNueva2" placeholder="Repite la clave">
+      <button class="btn grande" id="btnCrearClave">Crear clave y entrar</button>
+    </div>
+    <div id="accesoEntrar" hidden>
+      <input type="password" id="claveEntrar" placeholder="Clave del programa">
+      <button class="btn grande" id="btnEntrar">Entrar</button>
+      <button class="btn sec" id="btnMuestra">Probar sin clave (modo muestra)</button>
+      <p class="nota">Sin clave solo se pueden hacer algunos resúmenes y esquemas al día.</p>
+    </div>
+    <p class="error" id="accesoError"></p>
+  </div>
+</section>
+
+<!-- PERFILES -->
+<section id="perfiles" class="pantalla" hidden>
+  <header class="barra"><div class="logo peq">Estud<span>IA</span> <small>· Sello Sergio Moral</small></div>
+    <div><button class="btn sec" data-ajustes>⚙ Ajustes</button> <button class="btn sec" data-salir>Salir</button></div></header>
+  <h1>¿Quién va a estudiar hoy?</h1>
+  <div id="listaPerfiles" class="rejilla"></div>
+</section>
+
+<!-- PRINCIPAL -->
+<section id="principal" class="pantalla" hidden>
+  <header class="barra">
+    <div class="logo peq">Estud<span>IA</span> <small>· Sello Sergio Moral</small></div>
+    <div class="quien"><span id="nombreAlumno"></span> <span id="modoMuestraTag" class="tag" hidden>MODO MUESTRA</span></div>
+    <div><span id="relojDescanso" class="reloj" title="Tiempo hasta el próximo descanso"></span>
+      <button class="btn sec" id="btnCambiarAlumno">👥 Cambiar alumno</button>
+      <button class="btn sec" data-ajustes>⚙ Ajustes</button>
+      <button class="btn sec" data-salir>Salir</button></div>
+  </header>
+  <div class="columnas">
+    <div class="col">
+      <div class="tarjeta">
+        <h2>1. Añade tus apuntes</h2>
+        <div class="fila">
+          <button class="btn" id="btnArchivos">📎 PDF, Word o fotos</button>
+          <button class="btn" id="btnAula">🌐 Libros del Aula Virtual</button>
+        </div>
+        <ul id="listaFuentes" class="fuentes"></ul>
+        <p class="nota" id="sinFuentes">Todavía no has añadido nada.</p>
+      </div>
+      <div class="tarjeta">
+        <h2>2. ¿Qué quieres preparar?</h2>
+        <label>Asignatura
+          <select id="materia">
+            <option value="">La detecto yo sola</option>
+            <option>Matemáticas</option><option>Lengua Castellana</option><option>Inglés</option>
+            <option>Ciencias de la Naturaleza</option><option>Ciencias Sociales</option>
+            <option>Geografía e Historia</option><option>Biología y Geología</option><option>Física y Química</option>
+            <option>Valenciano / Catalán</option><option>Francés</option><option>Música</option><option>Plástica</option>
+            <option>Tecnología</option><option>Religión / Valores</option><option>Otra</option>
+          </select></label>
+        <label>Indicaciones (opcional)
+          <input id="indicaciones" placeholder="Ej.: solo el tema 3, más ejercicios de fracciones…"></label>
+        <div class="tipos">
+          <button class="tipo" data-tipo="resumen">📘<b>Resumen</b></button>
+          <button class="tipo" data-tipo="esquema">🧭<b>Esquema</b></button>
+          <button class="tipo" data-tipo="ejercicios">✏️<b>Ejercicios</b></button>
+          <button class="tipo" data-tipo="examen">📝<b>Examen</b></button>
+        </div>
+        <p class="nota" id="notaMuestra" hidden></p>
+        <p class="error" id="genError"></p>
+      </div>
+      <div class="tarjeta">
+        <h2>Mis materiales</h2>
+        <ul id="listaMateriales" class="materiales"></ul>
+      </div>
+    </div>
+    <div class="col ancha">
+      <div class="tarjeta" id="visor">
+        <div class="vacio" id="visorVacio">Aquí aparecerá tu material. ¡Empieza añadiendo tus apuntes! 📚</div>
+        <div id="visorLleno" hidden>
+          <div class="herramientas">
+            <button class="btn verde" id="btnExamenOnline">🎯 Hacer los ejercicios en el ordenador</button>
+            <span class="sep"></span>
+            <label><input type="checkbox" id="expColor" checked> Color</label>
+            <label><input type="checkbox" id="expSol"> Con soluciones</label>
+            <button class="btn sec" id="btnPDF">⬇ PDF A4</button>
+            <button class="btn sec" id="btnWord">⬇ Word A4</button>
+            <button class="btn sec rojo" id="btnBorrarMat" title="Borrar este material">🗑</button>
+          </div>
+          <article id="contenido" class="papel"></article>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- EXAMEN ONLINE -->
+<section id="quiz" class="pantalla" hidden>
+  <header class="barra">
+    <div class="logo peq">Estud<span>IA</span> <small>· Sello Sergio Moral</small></div>
+    <div id="quizProgreso" class="progreso"><div></div></div>
+    <div><span id="relojDescanso2" class="reloj"></span> <button class="btn sec" id="btnSalirQuiz">✖ Salir</button></div>
+  </header>
+  <div class="tarjeta quiz" id="quizCaja"></div>
+</section>
+
+<!-- DESCANSO -->
+<div id="descanso" class="capa" hidden>
+  <div class="tarjeta centro">
+    <div class="grande-emoji">🧃</div>
+    <h1>¡Hora de descansar!</h1>
+    <p>Levántate, estira las piernas y bebe agua.</p>
+    <div class="cuenta" id="cuentaDescanso"></div>
+    <button class="btn sec" id="btnSaltarDescanso" hidden>Volver a estudiar</button>
+  </div>
+</div>
+
+<!-- CARGANDO -->
+<div id="cargando" class="capa" hidden>
+  <div class="tarjeta centro"><div class="spinner"></div><h2 id="cargandoTexto">Estoy leyendo tus apuntes…</h2>
+    <p class="nota">Puede tardar uno o dos minutos si hay muchas páginas.</p></div>
+</div>
+
+<!-- MODALES -->
+<div id="modal" class="capa" hidden><div class="tarjeta modal" id="modalCaja"></div></div>
+
+<script src="render.js"></script>
+<script src="sonidos.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

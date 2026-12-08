@@ -1,0 +1,477 @@
+/* global Render, Sonidos */
+// Interfaz principal de EstudIA · Sello Sergio Moral.
+const $ = (id) => document.getElementById(id);
+const esc = Render.esc;
+
+const S = {
+  acceso: null, perfil: null, fuentes: [], materiales: [], material: null,
+  descanso: { restante: 0, enDescanso: false, timer: null },
+};
+
+const msgError = (e) => String((e && e.message) || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+
+function mostrar(id) {
+  document.querySelectorAll('.pantalla').forEach((p) => { p.hidden = p.id !== id; });
+}
+function tema(t) { document.body.className = t === 'infantil' ? 'infantil' : 'juvenil'; }
+
+// ======================= ACCESO =======================
+async function iniciar() {
+  S.acceso = await api.acceso.estado();
+  tema('juvenil');
+  mostrar('acceso');
+  $('accesoNuevo').hidden = S.acceso.hayClave;
+  $('accesoEntrar').hidden = !S.acceso.hayClave;
+  $('accesoError').textContent = '';
+  (S.acceso.hayClave ? $('claveEntrar') : $('claveNueva1')).focus();
+}
+
+$('btnCrearClave').onclick = async () => {
+  const a = $('claveNueva1').value; const b = $('claveNueva2').value;
+  if (a !== b) { $('accesoError').textContent = 'Las dos claves no coinciden.'; return; }
+  try { await api.acceso.crearClave(a); await tras_entrar(); } catch (e) { $('accesoError').textContent = msgError(e); }
+};
+$('btnEntrar').onclick = async () => {
+  try { await api.acceso.entrar($('claveEntrar').value); $('claveEntrar').value = ''; await tras_entrar(); } catch (e) { $('accesoError').textContent = msgError(e); }
+};
+$('claveEntrar').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('btnEntrar').click(); });
+$('btnMuestra').onclick = async () => { await api.acceso.muestra(); await tras_entrar(); };
+
+async function tras_entrar() {
+  S.acceso = await api.acceso.estado();
+  if (S.acceso.desbloqueado && !S.acceso.hayApiKey) await abrirAjustes(true);
+  await pantallaPerfiles();
+}
+
+document.querySelectorAll('[data-salir]').forEach((b) => { b.onclick = async () => { pararDescanso(); await api.acceso.salir(); S.perfil = null; iniciar(); }; });
+document.querySelectorAll('[data-ajustes]').forEach((b) => { b.onclick = () => abrirAjustes(false); });
+
+// ======================= MODAL =======================
+function modal(html) { $('modalCaja').innerHTML = html; $('modal').hidden = false; return $('modalCaja'); }
+function cerrarModal() { $('modal').hidden = true; $('modalCaja').innerHTML = ''; }
+
+async function pedirClavePadres() {
+  if (S.acceso.desbloqueado) return true;
+  return new Promise((resolve) => {
+    const c = modal(`<h2>Zona de padres</h2><p>Escribe la clave del programa.</p>
+      <input type="password" id="mClave"><p class="error" id="mErr"></p>
+      <div class="acciones"><button class="btn sec" id="mNo">Cancelar</button><button class="btn" id="mSi">Entrar</button></div>`);
+    c.querySelector('#mClave').focus();
+    c.querySelector('#mNo').onclick = () => { cerrarModal(); resolve(false); };
+    c.querySelector('#mSi').onclick = async () => {
+      try { await api.acceso.entrar(c.querySelector('#mClave').value); S.acceso = await api.acceso.estado(); actualizarModo(); cerrarModal(); resolve(true); } catch (e) { c.querySelector('#mErr').textContent = msgError(e); }
+    };
+  });
+}
+
+async function abrirAjustes(primeraVez) {
+  if (!(await pedirClavePadres())) return;
+  const aj = await api.ajustes.get();
+  const c = modal(`<h2>⚙ Ajustes (zona de padres)</h2>
+    ${primeraVez ? '<p><b>Último paso:</b> la app usa la inteligencia artificial Claude para leer los apuntes. Pega aquí tu clave de la API.</p>' : ''}
+    <label>Clave de la API de Claude ${aj.apiKey ? `<small>(guardada: ${esc(aj.apiKey)})</small>` : ''}
+      <input type="password" id="mApi" placeholder="sk-ant-..."></label>
+    <p class="nota">Se consigue en console.anthropic.com → API Keys. Se guarda solo en este ordenador.</p>
+    <hr><h2>Cambiar la clave del programa</h2>
+    <input type="password" id="mAct" placeholder="Clave actual">
+    <input type="password" id="mNue" placeholder="Clave nueva">
+    <p class="error" id="mErr"></p>
+    <div class="acciones"><button class="btn sec" id="mNo">Cerrar</button><button class="btn" id="mSi">Guardar</button></div>
+    <p class="nota" style="text-align:center">EstudIA · Sello Sergio Moral</p>`);
+  c.querySelector('#mNo').onclick = cerrarModal;
+  c.querySelector('#mSi').onclick = async () => {
+    try {
+      const k = c.querySelector('#mApi').value.trim();
+      if (k) await api.ajustes.setApiKey(k);
+      const act = c.querySelector('#mAct').value; const nue = c.querySelector('#mNue').value;
+      if (act || nue) await api.ajustes.cambiarClave(act, nue);
+      S.acceso = await api.acceso.estado();
+      cerrarModal();
+    } catch (e) { c.querySelector('#mErr').textContent = msgError(e); }
+  };
+}
+
+// ======================= PERFILES =======================
+const AVATARES = ['🦊', '🐼', '🦁', '🐸', '🐯', '🐨', '🦄', '🐙', '🚀', '⚽', '🎸', '🌟'];
+
+async function pantallaPerfiles() {
+  tema('juvenil');
+  pararDescanso();
+  const lista = await api.perfiles.list();
+  const cont = $('listaPerfiles');
+  cont.innerHTML = lista.map((p, i) => `<div class="perfil" data-id="${p.id}">
+      <div class="avatar">${AVATARES[i % AVATARES.length]}</div><b>${esc(p.nombre)}</b>
+      <small>${p.edad} años · ${esc(p.curso)}</small><br>
+      <button class="btn sec editar" data-editar="${p.id}">Editar</button></div>`).join('')
+    + '<div class="perfil nuevo" id="nuevoPerfil"><div class="avatar">➕</div><b>Nuevo alumno</b><small>Necesita la clave</small></div>';
+  cont.querySelectorAll('.perfil[data-id]').forEach((el) => {
+    el.onclick = (ev) => {
+      if (ev.target.dataset.editar) return editarPerfil(lista.find((p) => p.id === ev.target.dataset.editar));
+      entrarPerfil(lista.find((p) => p.id === el.dataset.id));
+    };
+  });
+  $('nuevoPerfil').onclick = () => editarPerfil(null);
+  mostrar('perfiles');
+}
+
+async function editarPerfil(p) {
+  if (!(await pedirClavePadres())) return;
+  const pr = p || { nombre: '', edad: 10, premios: [{ minimo: 9, premio: '' }], descanso: { activo: true, estudioMin: 25, descansoMin: 5 } };
+  const c = modal(`<h2>${p ? 'Editar' : 'Nuevo'} alumno</h2>
+    <label>Nombre<input id="pNom" value="${esc(pr.nombre)}"></label>
+    <div class="fila"><label style="flex:1">Edad<input id="pEdad" type="number" min="5" max="99" value="${pr.edad}"></label>
+      <label style="flex:2">Curso<input id="pCurso" value="${esc(pr.curso || '')}" placeholder="Se calcula con la edad"></label>
+      <label style="flex:1">Aspecto<select id="pTema"><option value="">Según edad</option>
+        <option value="infantil" ${pr.tema === 'infantil' ? 'selected' : ''}>Infantil</option>
+        <option value="juvenil" ${pr.tema === 'juvenil' ? 'selected' : ''}>Juvenil</option></select></label></div>
+    <h2>🎁 Premios</h2><p class="nota">Si al terminar un examen saca al menos esa nota (sobre 10), la app le dirá el premio.</p>
+    <div id="pPremios"></div><button class="btn sec" id="pMasPremio">+ Añadir premio</button>
+    <h2 style="margin-top:14px">⏰ Descansos</h2>
+    <label><input type="checkbox" id="pDesc" ${pr.descanso.activo ? 'checked' : ''}> Activar descansos</label>
+    <div class="fila"><label style="flex:1">Estudiar (minutos)<input type="number" id="pEst" min="5" max="120" value="${pr.descanso.estudioMin}"></label>
+      <label style="flex:1">Descansar (minutos)<input type="number" id="pDes" min="1" max="60" value="${pr.descanso.descansoMin}"></label></div>
+    <p class="error" id="mErr"></p>
+    <div class="acciones">${p ? '<button class="btn sec rojo" id="pBorrar">Borrar alumno</button>' : ''}<span class="sep"></span>
+      <button class="btn sec" id="mNo">Cancelar</button><button class="btn" id="mSi">Guardar</button></div>`);
+  const premios = c.querySelector('#pPremios');
+  const filaPremio = (x) => {
+    const d = document.createElement('div'); d.className = 'premios-fila';
+    d.innerHTML = `<input class="min" type="number" min="0" max="10" step="0.5" value="${x.minimo}" title="Nota mínima"> <input class="txt" value="${esc(x.premio)}" placeholder="Ej.: elegir la cena del viernes"> <button class="x" title="Quitar">✖</button>`;
+    d.querySelector('.x').onclick = () => d.remove();
+    premios.appendChild(d);
+  };
+  (pr.premios.length ? pr.premios : [{ minimo: 9, premio: '' }]).forEach(filaPremio);
+  c.querySelector('#pMasPremio').onclick = () => filaPremio({ minimo: 7, premio: '' });
+  c.querySelector('#mNo').onclick = cerrarModal;
+  if (p) c.querySelector('#pBorrar').onclick = async () => { await api.perfiles.borrar(p.id); cerrarModal(); pantallaPerfiles(); };
+  c.querySelector('#mSi').onclick = async () => {
+    const nombre = c.querySelector('#pNom').value.trim();
+    if (!nombre) { c.querySelector('#mErr').textContent = 'Pon un nombre.'; return; }
+    const edad = Number(c.querySelector('#pEdad').value);
+    const datos = {
+      ...pr, nombre, edad,
+      curso: c.querySelector('#pCurso').value.trim() || (p && p.edad === edad ? p.curso : ''),
+      tema: c.querySelector('#pTema').value,
+      premios: [...premios.querySelectorAll('.premios-fila')].map((f) => ({ minimo: f.querySelector('.min').value, premio: f.querySelector('.txt').value })),
+      descanso: { activo: c.querySelector('#pDesc').checked, estudioMin: c.querySelector('#pEst').value, descansoMin: c.querySelector('#pDes').value },
+    };
+    if (!c.querySelector('#pCurso').value.trim() && p && p.edad !== edad) datos.curso = '';
+    try { await api.perfiles.guardar(datos); cerrarModal(); pantallaPerfiles(); } catch (e) { c.querySelector('#mErr').textContent = msgError(e); }
+  };
+}
+
+// ======================= PRINCIPAL =======================
+async function entrarPerfil(p) {
+  S.perfil = p; S.fuentes = []; S.material = null;
+  tema(p.tema);
+  $('nombreAlumno').textContent = `${p.tema === 'infantil' ? '¡Hola, ' + p.nombre + '! 👋' : p.nombre} · ${p.curso}`;
+  actualizarModo();
+  pintarFuentes();
+  await cargarMateriales();
+  verMaterial(null);
+  mostrar('principal');
+  iniciarDescanso();
+}
+
+function actualizarModo() {
+  const muestra = S.acceso && S.acceso.muestra && !S.acceso.desbloqueado;
+  $('modoMuestraTag').hidden = !muestra;
+  $('notaMuestra').hidden = !muestra;
+  if (muestra) $('notaMuestra').textContent = `Modo muestra: solo resumen y esquema, ${S.acceso.usosMuestra} de ${S.acceso.limiteMuestra} usos hoy.`;
+  document.querySelectorAll('.tipo').forEach((b) => { b.disabled = muestra && !S.acceso.tiposMuestra.includes(b.dataset.tipo); });
+  $('btnExamenOnline').disabled = muestra;
+}
+
+$('btnCambiarAlumno').onclick = pantallaPerfiles;
+
+$('btnArchivos').onclick = async () => {
+  try {
+    const nuevos = await api.elegirArchivos();
+    for (const f of nuevos) if (!S.fuentes.some((x) => x.ruta === f.ruta)) S.fuentes.push(f);
+    pintarFuentes();
+  } catch (e) { $('genError').textContent = msgError(e); }
+};
+$('btnAula').onclick = () => api.abrirAulaVirtual();
+api.onFuente((f) => { S.fuentes.push(f); pintarFuentes(); });
+
+function pintarFuentes() {
+  $('listaFuentes').innerHTML = S.fuentes.map((f, i) => `<li>${f.miniatura ? `<img src="${f.miniatura}">` : iconoFuente(f)}
+    <span title="${esc(f.nombre)}">${esc(f.nombre)}</span><button data-quitar="${i}" title="Quitar">✖</button></li>`).join('');
+  $('sinFuentes').hidden = S.fuentes.length > 0;
+  $('listaFuentes').querySelectorAll('[data-quitar]').forEach((b) => { b.onclick = () => { S.fuentes.splice(Number(b.dataset.quitar), 1); pintarFuentes(); }; });
+}
+function iconoFuente(f) {
+  if (f.tipo === 'texto') return '📄';
+  const n = f.nombre.toLowerCase();
+  return n.endsWith('.pdf') ? '📕' : n.endsWith('.docx') ? '📘' : '🖼️';
+}
+
+document.querySelectorAll('.tipo').forEach((b) => {
+  b.onclick = async () => {
+    $('genError').textContent = '';
+    if (!S.fuentes.length) { $('genError').textContent = 'Primero añade tus apuntes (paso 1).'; return; }
+    const tipo = b.dataset.tipo;
+    $('cargandoTexto').textContent = { resumen: 'Preparando tu resumen…', esquema: 'Haciendo el esquema…', ejercicios: 'Inventando ejercicios…', examen: 'Preparando el examen…' }[tipo];
+    $('cargando').hidden = false;
+    try {
+      const mat = await api.generar({
+        perfilId: S.perfil.id, tipo,
+        fuentes: S.fuentes.map(({ miniatura, ...f }) => f),
+        opciones: { materia: $('materia').value, indicaciones: $('indicaciones').value.trim() },
+      });
+      S.acceso = await api.acceso.estado(); actualizarModo();
+      await cargarMateriales();
+      verMaterial(mat);
+      Sonidos.campana();
+    } catch (e) { $('genError').textContent = msgError(e); } finally { $('cargando').hidden = true; }
+  };
+});
+
+async function cargarMateriales() {
+  S.materiales = await api.materiales.list(S.perfil.id);
+  const ic = { resumen: '📘', esquema: '🧭', ejercicios: '✏️', examen: '📝' };
+  $('listaMateriales').innerHTML = S.materiales.length ? S.materiales.map((m) => {
+    const ult = (m.resultados || []).slice(-1)[0];
+    return `<li data-id="${m.id}" class="${S.material && S.material.id === m.id ? 'activo' : ''}">${ic[m.tipo] || '📄'} ${esc(m.datos.titulo)}
+      <small>${Render.NOMBRES[m.tipo] || ''} · ${esc(m.materia || m.datos.materia || '')} · ${new Date(m.creado).toLocaleDateString('es-ES')}${ult ? ` · última nota ${ult.nota}` : ''}</small></li>`;
+  }).join('') : '<li class="nota">Aún no hay materiales.</li>';
+  $('listaMateriales').querySelectorAll('li[data-id]').forEach((li) => {
+    li.onclick = () => verMaterial(S.materiales.find((m) => m.id === li.dataset.id));
+  });
+}
+
+function verMaterial(m) {
+  S.material = m;
+  $('visorVacio').hidden = !!m; $('visorLleno').hidden = !m;
+  document.querySelectorAll('#listaMateriales li').forEach((li) => li.classList.toggle('activo', !!m && li.dataset.id === m.id));
+  if (!m) return;
+  $('contenido').innerHTML = Render.materialHTML(m, { alumno: S.perfil.nombre });
+  $('contenido').scrollTop = 0;
+  const hayPreg = (m.datos.preguntas || []).length > 0;
+  $('btnExamenOnline').hidden = !hayPreg;
+  $('expSol').parentElement.hidden = !hayPreg;
+}
+
+async function exportar(formato) {
+  try {
+    await api.exportar({ materialId: S.material.id, formato, color: $('expColor').checked, conSoluciones: $('expSol').checked });
+  } catch (e) { alertaSimple('No se pudo exportar', msgError(e)); }
+}
+$('btnPDF').onclick = () => exportar('pdf');
+$('btnWord').onclick = () => exportar('docx');
+$('btnBorrarMat').onclick = () => {
+  const c = modal(`<h2>¿Borrar “${esc(S.material.datos.titulo)}”?</h2><div class="acciones"><button class="btn sec" id="mNo">No</button><button class="btn" id="mSi">Sí, borrar</button></div>`);
+  c.querySelector('#mNo').onclick = cerrarModal;
+  c.querySelector('#mSi').onclick = async () => { await api.materiales.borrar(S.material.id); cerrarModal(); await cargarMateriales(); verMaterial(null); };
+};
+function alertaSimple(titulo, texto) {
+  const c = modal(`<h2>${esc(titulo)}</h2><p>${esc(texto)}</p><div class="acciones"><button class="btn" id="mSi">Vale</button></div>`);
+  c.querySelector('#mSi').onclick = cerrarModal;
+}
+
+// ======================= DESCANSOS =======================
+function iniciarDescanso() {
+  pararDescanso();
+  const d = S.perfil.descanso;
+  if (!d || !d.activo) { $('relojDescanso').textContent = ''; $('relojDescanso2').textContent = ''; return; }
+  S.descanso.restante = d.estudioMin * 60; S.descanso.enDescanso = false;
+  S.descanso.timer = setInterval(tic, 1000);
+  tic();
+}
+function pararDescanso() { clearInterval(S.descanso.timer); S.descanso.timer = null; $('descanso').hidden = true; }
+const mmss = (s) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+function tic() {
+  const d = S.perfil.descanso;
+  S.descanso.restante -= 1;
+  if (!S.descanso.enDescanso) {
+    const t = `⏰ Descanso en ${mmss(Math.max(0, S.descanso.restante))}`;
+    $('relojDescanso').textContent = t; $('relojDescanso2').textContent = t;
+    if (S.descanso.restante <= 0) {
+      S.descanso.enDescanso = true; S.descanso.restante = d.descansoMin * 60;
+      $('descanso').hidden = false; $('btnSaltarDescanso').hidden = true; Sonidos.campana();
+    }
+  } else {
+    $('cuentaDescanso').textContent = mmss(Math.max(0, S.descanso.restante));
+    if (S.descanso.restante <= 0) {
+      $('cuentaDescanso').textContent = '¡Ya está!'; $('btnSaltarDescanso').hidden = false;
+      clearInterval(S.descanso.timer); Sonidos.campana();
+    }
+  }
+}
+$('btnSaltarDescanso').onclick = () => { $('descanso').hidden = true; iniciarDescanso(); };
+
+// ======================= EXAMEN ONLINE =======================
+const Q = { preguntas: [], i: 0, intento: 0, puntos: 0, detalle: [] };
+
+function normaliza(s) {
+  return String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .replace(/[¿?¡!.,;:"'()]/g, '').replace(/\s+/g, ' ').trim()
+    .replace(/^(el|la|los|las|un|una|the|a|an) /, '');
+}
+function esCorrecta(p, resp) {
+  const r = normaliza(resp);
+  if (!r) return false;
+  const validas = [p.respuesta_correcta, ...(p.respuestas_aceptadas || [])].map(normaliza);
+  if (validas.includes(r)) return true;
+  const num = (x) => Number(String(x).replace(',', '.'));
+  return !Number.isNaN(num(r)) && validas.some((v) => !Number.isNaN(num(v)) && Math.abs(num(v) - num(r)) < 1e-9);
+}
+
+$('btnExamenOnline').onclick = () => {
+  Q.preguntas = S.material.datos.preguntas.slice();
+  Q.i = 0; Q.puntos = 0; Q.detalle = [];
+  mostrar('quiz');
+  pintarPregunta();
+};
+$('btnSalirQuiz').onclick = () => { speechSynthesis.cancel(); mostrar('principal'); };
+
+function pintarPregunta() {
+  Q.intento = 0;
+  const p = Q.preguntas[Q.i];
+  $('quizProgreso').firstElementChild.style.width = `${(Q.i / Q.preguntas.length) * 100}%`;
+  const caja = $('quizCaja');
+  let cuerpo = '';
+  if (p.tipo === 'opcion_multiple' || p.tipo === 'verdadero_falso') {
+    cuerpo = p.opciones.map((o, j) => `<button class="opcion" data-op="${j}">${String.fromCharCode(65 + j)}) ${esc(o)}</button>`).join('');
+  } else if (p.tipo === 'pronunciacion') {
+    cuerpo = `<div class="frase-en">“${esc(p.enunciado)}”</div><p style="text-align:center" class="pista">${esc(p.pista || '')}</p>
+      <div class="fila" style="justify-content:center"><button class="btn" id="qOir">🔊 Escuchar</button>
+      <button class="btn" id="qGrabar">🎙️ Grabarme</button><button class="btn sec" id="qMiVoz" disabled>▶ Oír mi voz</button></div>
+      <div class="fila" style="justify-content:center;margin-top:14px" id="qAuto" hidden>
+      <span>¿Ha sonado igual que el modelo?</span><button class="btn verde" id="qSi">👍 Sí</button><button class="btn sec" id="qNo">🔁 Todavía no</button></div>`;
+  } else {
+    cuerpo = `<input class="resp" id="qResp" placeholder="Escribe tu respuesta" autocomplete="off"><button class="btn" id="qComprobar">Comprobar</button>`;
+  }
+  caja.innerHTML = `<div class="num">Pregunta ${Q.i + 1} de ${Q.preguntas.length}</div>
+    <div class="enunciado">${p.tipo === 'pronunciacion' ? 'Escucha y repite en voz alta:' : esc(p.enunciado)}</div>
+    <div id="qCuerpo">${cuerpo}</div><div id="qFeedback"></div>
+    <div class="botones"><button class="btn sec" id="qPista" ${p.pista && p.tipo !== 'pronunciacion' ? '' : 'hidden'}>💡 Pista</button>
+    <span class="sep"></span><button class="btn" id="qSiguiente" hidden>Siguiente ➜</button></div>`;
+
+  caja.querySelectorAll('.opcion').forEach((b) => {
+    b.onclick = () => { if (!b.disabled) responder(p, p.opciones[Number(b.dataset.op)], b); };
+  });
+  if ($('qComprobar')) {
+    $('qComprobar').onclick = () => responder(p, $('qResp').value);
+    $('qResp').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('qComprobar').click(); });
+    $('qResp').focus();
+  }
+  if (p.tipo === 'pronunciacion') prepararPronunciacion(p);
+  $('qPista').onclick = () => { $('qFeedback').innerHTML = `<div class="feedback info pista">💡 ${esc(p.pista)}</div>`; };
+  $('qSiguiente').onclick = () => { Q.i += 1; if (Q.i < Q.preguntas.length) pintarPregunta(); else final(); };
+}
+
+function responder(p, resp, boton) {
+  const fb = $('qFeedback');
+  Q.intento += 1;
+  if (esCorrecta(p, resp)) {
+    Sonidos.acierto();
+    const pts = Q.intento === 1 ? 1 : 0.5;
+    Q.puntos += pts; Q.detalle.push({ ok: true, intento: Q.intento });
+    if (boton) boton.classList.add('bien');
+    fb.innerHTML = `<div class="feedback bien">${Q.intento === 1 ? '¡Muy bien! 🎉' : '¡Ahora sí! Bien corregido 👏'}</div>`
+      + (p.explicacion ? `<div class="feedback info">${esc(p.explicacion)}</div>` : '');
+    terminarPregunta();
+  } else if (Q.intento < 2) {
+    Sonidos.fallo();
+    if (boton) { boton.classList.add('mal'); boton.disabled = true; }
+    fb.innerHTML = `<div class="feedback mal">Casi… ¡Tienes una segunda oportunidad! 💪</div>${p.pista ? `<div class="feedback info pista">💡 ${esc(p.pista)}</div>` : ''}`;
+    if ($('qResp')) { $('qResp').select(); }
+  } else {
+    Sonidos.fallo();
+    if (boton) boton.classList.add('mal');
+    document.querySelectorAll('.opcion').forEach((b) => { if (p.opciones[Number(b.dataset.op)] === p.respuesta_correcta) b.classList.add('bien'); });
+    Q.detalle.push({ ok: false });
+    fb.innerHTML = `<div class="feedback mal">La respuesta correcta es: <b>${esc(p.respuesta_correcta)}</b></div>
+      <div class="feedback info"><b>¿Por qué?</b> ${esc(p.explicacion || '')}</div>`;
+    terminarPregunta();
+  }
+}
+function terminarPregunta() {
+  document.querySelectorAll('.opcion').forEach((b) => { b.disabled = true; });
+  if ($('qComprobar')) { $('qComprobar').disabled = true; $('qResp').disabled = true; }
+  $('qPista').hidden = true;
+  $('qSiguiente').hidden = false;
+  $('qSiguiente').textContent = Q.i + 1 < Q.preguntas.length ? 'Siguiente ➜' : 'Ver mi nota 🏁';
+  $('qSiguiente').focus();
+}
+
+// ---- Pronunciación (inglés) ----
+function vozInglesa() {
+  const voces = speechSynthesis.getVoices();
+  return voces.find((v) => /en[-_]GB/i.test(v.lang)) || voces.find((v) => /^en/i.test(v.lang));
+}
+function decir(texto, lento) {
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(texto);
+  const v = vozInglesa(); if (v) u.voice = v;
+  u.lang = v ? v.lang : 'en-GB';
+  u.rate = lento ? 0.7 : 0.9;
+  speechSynthesis.speak(u);
+}
+function prepararPronunciacion(p) {
+  let veces = 0; let url = null;
+  $('qOir').onclick = () => { decir(p.enunciado, veces++ % 2 === 1); };
+  $('qGrabar').onclick = async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const rec = new MediaRecorder(stream); const trozos = [];
+      rec.ondataavailable = (e) => trozos.push(e.data);
+      rec.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        if (url) URL.revokeObjectURL(url);
+        url = URL.createObjectURL(new Blob(trozos, { type: rec.mimeType }));
+        $('qMiVoz').disabled = false; $('qAuto').hidden = false;
+        $('qGrabar').textContent = '🎙️ Grabarme otra vez'; $('qGrabar').disabled = false;
+        new Audio(url).play();
+      };
+      const segundos = Math.min(8, 2 + Math.ceil(p.enunciado.split(/\s+/).length * 0.6));
+      $('qGrabar').textContent = `🔴 Grabando… (${segundos} s)`; $('qGrabar').disabled = true;
+      rec.start(); setTimeout(() => rec.state === 'recording' && rec.stop(), segundos * 1000);
+    } catch (e) {
+      $('qFeedback').innerHTML = '<div class="feedback mal">No puedo usar el micrófono. Revisa que esté conectado y permitido en Windows.</div>';
+      $('qAuto').hidden = false;
+    }
+  };
+  $('qMiVoz').onclick = () => url && new Audio(url).play();
+  $('qSi').onclick = () => { $('qAuto').hidden = true; $('qGrabar').disabled = true; responder(p, p.respuesta_correcta); };
+  $('qNo').onclick = () => {
+    Q.intento += 1;
+    if (Q.intento < 2) {
+      Sonidos.fallo();
+      $('qFeedback').innerHTML = '<div class="feedback mal">¡Otra vez! Escucha despacio y repite 💪</div>';
+      decir(p.enunciado, true);
+    } else {
+      Sonidos.fallo(); Q.detalle.push({ ok: false });
+      $('qAuto').hidden = true; $('qGrabar').disabled = true;
+      $('qFeedback').innerHTML = `<div class="feedback info">Escúchala despacio: se dice así 👇 ${p.explicacion ? '<br>' + esc(p.explicacion) : ''}</div>`;
+      decir(p.enunciado, true);
+      terminarPregunta();
+    }
+  };
+}
+
+async function final() {
+  const total = Q.preguntas.length;
+  const nota = Math.round((Q.puntos / total) * 100) / 10;
+  const aciertos = Q.detalle.filter((d) => d.ok).length;
+  $('quizProgreso').firstElementChild.style.width = '100%';
+  const bien = nota >= 5;
+  if (bien) Sonidos.bloqueBien(); else Sonidos.bloqueMal();
+  const premios = (S.perfil.premios || []).filter((x) => nota >= x.minimo).sort((a, b) => b.minimo - a.minimo);
+  const premio = premios[0];
+  const sig = (S.perfil.premios || []).filter((x) => nota < x.minimo).sort((a, b) => a.minimo - b.minimo)[0];
+  await api.materiales.resultado(S.material.id, { nota, aciertos, total });
+  $('quizCaja').innerHTML = `<div class="final">
+    <div class="grande-emoji">${nota >= 9 ? '🏆' : nota >= 7 ? '🌟' : nota >= 5 ? '👍' : '💪'}</div>
+    <div class="nota-final">${nota.toString().replace('.', ',')}</div>
+    <p><b>${aciertos} de ${total}</b> bien. ${nota >= 9 ? '¡Espectacular!' : nota >= 7 ? '¡Muy buen trabajo!' : nota >= 5 ? '¡Aprobado! Sigue así.' : 'No pasa nada: repasa el resumen y vuelve a intentarlo.'}</p>
+    ${premio ? `<div class="premio">🎁 ¡Has conseguido un premio!<br><b>${esc(premio.premio)}</b><br><small>Enséñaselo a tus padres.</small></div>`
+    : sig ? `<div class="premio">🎯 Con un <b>${sig.minimo}</b> conseguirías: <b>${esc(sig.premio)}</b>. ¡Inténtalo otra vez!</div>` : ''}
+    <div class="botones" style="justify-content:center"><button class="btn sec" id="qRepetir">🔁 Repetir</button><button class="btn" id="qVolver">Volver</button></div></div>`;
+  $('qRepetir').onclick = () => $('btnExamenOnline').click();
+  $('qVolver').onclick = async () => { await cargarMateriales(); mostrar('principal'); };
+}
+
+speechSynthesis.getVoices();
+iniciar();

@@ -1,0 +1,51 @@
+// Prueba de humo: arranca la app real con datos de ejemplo y recorre las pantallas.
+const { app, BrowserWindow } = require('electron');
+const fs = require('fs'); const os = require('os'); const path = require('path');
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'estudia-e2e'));
+app.setPath('userData', dir);
+const { Store } = require('../src/store');
+const s = new Store(dir); s.setClave('1234'); s.data.apiKey = 'sk-ant-prueba'; s.save();
+const p = s.upsertPerfil({ nombre: 'Lucía', edad: 10, premios: [{ minimo: 7, premio: 'Elegir la peli del sábado' }] });
+s.addMaterial({ perfilId: p.id, ...require('./fixture') });
+require('../main.js');
+app.on('web-contents-created', (_e, wc) => wc.on('console-message', (ev) => console.log('RENDERER:', ev.message || ev)));
+const out = process.env.OUT || os.tmpdir();
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+app.whenReady().then(async () => {
+  await wait(1500);
+  const win = BrowserWindow.getAllWindows()[0];
+  const js = (c) => win.webContents.executeJavaScript(c);
+  const shot = async (n) => fs.writeFileSync(path.join(out, n + '.png'), (await win.webContents.capturePage()).toPNG());
+  try {
+    await shot('1-acceso');
+    await js(`document.getElementById('claveEntrar').value='1234'; document.getElementById('btnEntrar').click();`); await wait(800);
+    await shot('2-perfiles');
+    await js(`document.querySelector('.perfil[data-id]').click()`); await wait(800);
+    await js(`document.querySelector('#listaMateriales li[data-id]').click()`); await wait(500);
+    await shot('3-principal');
+    await js(`document.getElementById('btnExamenOnline').click()`); await wait(400);
+    await js(`document.querySelectorAll('.opcion')[1].click()`); await wait(300);
+    await shot('4-quiz-fallo');
+    await js(`document.querySelectorAll('.opcion')[0].click()`); await wait(300);
+    await js(`document.getElementById('qSiguiente').click()`); await wait(200);
+    await js(`document.querySelectorAll('.opcion')[0].click(); document.getElementById('qSiguiente').click()`); await wait(200);
+    await js(`document.getElementById('qResp').value='uno'; document.getElementById('qComprobar').click()`); await wait(200);
+    await js(`document.getElementById('qSiguiente').click()`); await wait(300);
+    await shot('5-pronunciacion');
+    await js(`document.getElementById('qAuto').hidden=false; document.getElementById('qSi').click()`); await wait(200);
+    await js(`document.getElementById('qSiguiente').click()`); await wait(800);
+    await shot('6-nota');
+    const txt = await js(`document.getElementById('quizCaja').innerText`);
+    console.log('RESULTADO:', txt.replace(/\s+/g, ' '));
+    const { exportarPDF } = require('../src/export');
+    const fx = require('./fixture');
+    await exportarPDF(BrowserWindow, fx, { color: true, conSoluciones: true, alumno: 'Lucía' }, path.join(out, 'color.pdf'));
+    await exportarPDF(BrowserWindow, fx, { color: false, alumno: 'Lucía' }, path.join(out, 'bn.pdf'));
+    console.log('PDF OK');
+    await js(`api.abrirAulaVirtual()`); await wait(3000);
+    const nav = BrowserWindow.getAllWindows().find((w) => w !== win && w.isVisible());
+    console.log('NAVEGADOR:', nav ? nav.getTitle() : 'NO');
+    if (nav) fs.writeFileSync(path.join(out, '7-aula.png'), (await nav.webContents.capturePage()).toPNG());
+  } catch (e) { console.error('E2E FALLO', e); process.exitCode = 1; }
+  app.quit();
+});
