@@ -14,7 +14,7 @@ body { margin: 0; font-family: "Segoe UI", Arial, sans-serif; font-size: var(--l
 h1 { color: var(--pri); text-align: center; }
 h2 { color: var(--pri); margin: 0 0 10px; font-size: 1.15em; }
 input, select, textarea { width: 100%; font: inherit; padding: 8px 10px; border: 1.5px solid #ccd; border-radius: 8px; margin: 4px 0 10px; background: #fff; }
-input[type=checkbox] { width: auto; margin: 0 4px 0 0; }
+input[type=checkbox], input[type=radio] { width: auto; margin: 0 6px 0 0; }
 label { display: block; font-size: .9em; font-weight: 600; }
 .herramientas label { display: inline-flex; align-items: center; font-weight: 500; }
 
@@ -118,3 +118,11 @@ label { display: block; font-size: .9em; font-weight: 600; }
 .barra .logo.peq small { white-space: nowrap; }
 .barra .quien { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; }
 .barra .btn { padding: 7px 12px; }
+
+.tabla-apuntes { list-style: none; padding: 0; margin: 8px 0; max-height: 46vh; overflow: auto; border: 1px solid #e3e7f1; border-radius: 8px; }
+.tabla-apuntes li { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid #eef0f6; font-size: .9em; }
+.tabla-apuntes li:last-child { border-bottom: 0; }
+.tabla-apuntes .nom { flex: 1; min-width: 0; }
+.tabla-apuntes .nom b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tabla-apuntes small { color: #778; }
+.tabla-apuntes .tam { width: 70px; text-align: right; color: #556; font-variant-numeric: tabular-nums; }

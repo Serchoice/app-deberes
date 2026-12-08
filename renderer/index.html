@@ -55,6 +55,7 @@
         <div class="fila">
           <button class="btn" id="btnArchivos">📎 PDF, Word o fotos</button>
           <button class="btn" id="btnAula">🌐 Libros del Aula Virtual</button>
+          <button class="btn sec" id="btnApuntes">🗂 Mis apuntes guardados</button>
         </div>
         <ul id="listaFuentes" class="fuentes"></ul>
         <p class="nota" id="sinFuentes">Todavía no has añadido nada.</p>
@@ -72,6 +73,14 @@
           </select></label>
         <label>Indicaciones (opcional)
           <input id="indicaciones" placeholder="Ej.: solo el tema 3, más ejercicios de fracciones…"></label>
+        <div class="fila" id="filaConfigPreg">
+          <label style="flex:1">Nº de preguntas<select id="numPreg">
+            <option value="5">5</option><option value="10" selected>10</option><option value="15">15</option>
+            <option value="20">20</option><option value="25">25</option><option value="30">30</option></select></label>
+          <label style="flex:1">Dificultad<select id="dificultad">
+            <option value="facil">Fácil</option><option value="normal" selected>Normal</option><option value="dificil">Difícil</option></select></label>
+        </div>
+        <p class="nota" style="margin-top:-6px">El nº de preguntas y la dificultad se usan en Ejercicios y Examen.</p>
         <div class="tipos">
           <button class="tipo" data-tipo="resumen">📘<b>Resumen</b></button>
           <button class="tipo" data-tipo="esquema">🧭<b>Esquema</b></button>

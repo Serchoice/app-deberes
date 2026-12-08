@@ -14,6 +14,7 @@ const DEFAULTS = {
   demo: { dia: '', usos: 0 },
   // Saldo de la cuenta de la API: lo anotan los padres; la app resta el gasto estimado.
   saldo: { recargado: 0, gastado: 0, aviso: 1 },
+  guardarApuntes: true, // guardar copia de las páginas importadas para reutilizarlas
 };
 
 class Store {

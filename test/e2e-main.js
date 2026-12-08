@@ -7,12 +7,22 @@ const { Store } = require('../src/store');
 const s = new Store(dir); s.setClave('1234'); s.data.apiKey = 'sk-ant-prueba'; s.save();
 const p = s.upsertPerfil({ nombre: 'Lucía', edad: 10, premios: [{ minimo: 7, premio: 'Elegir la peli del sábado' }] });
 s.fijarSaldo('5', '1'); s.anotarGasto(0.14);
-s.addMaterial({ perfilId: p.id, coste: 0.14, ...require('./fixture') });
+fs.mkdirSync(path.join(dir, 'fuentes'), { recursive: true });
+const png = path.join(dir, 'fuentes', 'pag12.png'); const txt = path.join(dir, 'fuentes', 'pag13.txt');
+fs.writeFileSync(png, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'));
+fs.writeFileSync(txt, 'Las fracciones equivalentes representan la misma cantidad.');
+s.addMaterial({ perfilId: p.id, coste: 0.14, ...require('./fixture'), fuentesGuardadas: [
+  { tipo: 'captura-guardada', ruta: png, nombre: 'Matemáticas 5 - página 12' },
+  { tipo: 'texto-guardado', ruta: txt, nombre: 'Matemáticas 5 - página 13' },
+] });
+let ultimaPeticion = null;
+const mockListo = require('./mock-api')((b) => { ultimaPeticion = b; }).then((srv) => { process.env.ESTUDIA_API_URL = `http://127.0.0.1:${srv.address().port}`; });
 require('../main.js');
 app.on('web-contents-created', (_e, wc) => wc.on('console-message', (ev) => console.log('RENDERER:', ev.message || ev)));
 const out = process.env.OUT || os.tmpdir();
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 app.whenReady().then(async () => {
+  await mockListo;
   await wait(1500);
   const win = BrowserWindow.getAllWindows()[0];
   const js = (c) => win.webContents.executeJavaScript(c);
@@ -27,7 +37,32 @@ app.whenReady().then(async () => {
     await js(`document.querySelector('#principal [data-ajustes]').click()`); await wait(600);
     await shot('3b-ajustes');
     await js(`document.getElementById('mSi').click()`); await wait(400);
+    // Mis apuntes: listar, reutilizar y generar un resumen con ellos
+    await js(`document.getElementById('btnApuntes').click()`); await wait(500);
+    await shot('3d-apuntes');
+    await js(`document.getElementById('aTodos').click(); document.getElementById('aUsar').click()`); await wait(500);
+    console.log('FUENTES REUTILIZADAS:', await js(`document.querySelectorAll('#listaFuentes li').length`));
+    await js(`document.querySelector('.tipo[data-tipo=resumen]').click()`); await wait(2000);
+    console.log('RESUMEN CON APUNTES GUARDADOS:', await js(`document.getElementById('genError').innerText || 'OK'`), '| imagen enviada:', JSON.stringify(ultimaPeticion).includes('"type":"image"'));
+    await js(`document.getElementById('btnApuntes').click()`); await wait(500);
+    await js(`document.querySelector('input[data-i]').click(); document.getElementById('aBorrar').click()`); await wait(300);
+    await js(`document.getElementById('mSi').click()`); await wait(600);
+    console.log('APUNTES TRAS BORRAR 1:', await js(`document.querySelectorAll('.tabla-apuntes li').length`), '| quedan en disco:', fs.readdirSync(path.join(dir, 'fuentes')).length);
+    await js(`document.getElementById('mNo').click()`); await wait(200);
+    await js(`document.querySelector('#listaMateriales li[data-id]:last-child').click()`); await wait(300);
+    // Examen online nuevo con la IA simulada: 15 preguntas, difícil
     await js(`document.getElementById('btnExamenOnline').click()`); await wait(400);
+    await js(`document.getElementById('cNum').value='15'; document.getElementById('cDif').value='dificil';`);
+    await shot('3c-config');
+    await js(`document.getElementById('mSi').click()`); await wait(2500);
+    const n = await js(`document.querySelector('#quizCaja .num').innerText`);
+    console.log('EXAMEN IA:', n, '| petición pide 15:', /EXACTAMENTE 15/.test(JSON.stringify(ultimaPeticion)), '| difícil:', /DIFÍCIL/.test(JSON.stringify(ultimaPeticion)));
+    console.log('SALDO:', await js(`document.getElementById('saldoTag').innerText`));
+    await js(`document.getElementById('btnSalirQuiz').click()`); await wait(300);
+    await js(`document.querySelector('#listaMateriales li[data-id]:last-child').click()`); await wait(300);
+    // Examen con las preguntas que ya tiene el material, sin desordenar
+    await js(`document.getElementById('btnExamenOnline').click()`); await wait(400);
+    await js(`document.querySelector('input[name=origen][value=existentes]').checked=true; document.getElementById('cDesordenar').checked=false; document.getElementById('mSi').click()`); await wait(400);
     await js(`document.querySelectorAll('.opcion')[1].click()`); await wait(300);
     await shot('4-quiz-fallo');
     await js(`document.querySelectorAll('.opcion')[0].click()`); await wait(300);

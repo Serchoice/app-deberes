@@ -55,3 +55,13 @@ test('coste y saldo', () => {
   assert.equal(s.fijarSaldo(null, '2').restante, 14.86);
   assert.equal(new Store(dir).getSaldo().aviso, 2);
 });
+test('peticion respeta nº de preguntas, dificultad y tipos', () => {
+  const { peticion, numPreguntas } = require('../src/ai');
+  const t = peticion('examen', {}, { numPreguntas: 20, dificultad: 'dificil', tiposPregunta: 'test', online: true });
+  assert.match(t, /EXACTAMENTE 20 preguntas/);
+  assert.match(t, /DIFÍCIL/);
+  assert.match(t, /SOLO preguntas de tipo "opcion_multiple"/);
+  assert.equal(numPreguntas(100), 30);
+  assert.equal(numPreguntas(undefined), 0);
+  assert.doesNotMatch(peticion('resumen', {}, { numPreguntas: 20 }), /EXACTAMENTE/);
+});

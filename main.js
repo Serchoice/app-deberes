@@ -1,6 +1,8 @@
 // EstudIA · Sello Sergio Moral — proceso principal de Electron.
 const { app, BrowserWindow, WebContentsView, ipcMain, dialog, session, shell, Menu } = require('electron');
 const path = require('path');
+const fs = require('fs');
+const crypto = require('crypto');
 const { Store } = require('./src/store');
 const { fuenteABloques, tipoDeArchivo } = require('./src/extract');
 const { generarMaterial } = require('./src/ai');
@@ -101,6 +103,66 @@ ipcMain.handle('nav:cerrarSesion', async () => {
   if (navegador) navegador.vista.webContents.loadURL(AULA_VIRTUAL);
 });
 
+// ---------- Mis apuntes (copias guardadas de páginas importadas y archivos usados) ----------
+function listarApuntes(perfilId) {
+  const mapa = new Map();
+  for (const m of store.data.materiales) {
+    if (perfilId && m.perfilId !== perfilId) continue;
+    for (const f of m.fuentesGuardadas || []) {
+      const a = mapa.get(f.ruta) || { ...f, materiales: [], fecha: m.creado };
+      a.materiales.push(m.datos.titulo);
+      if (m.creado < a.fecha) a.fecha = m.creado;
+      mapa.set(f.ruta, a);
+    }
+  }
+  return [...mapa.values()].map((a) => {
+    let bytes = 0; let existe = false;
+    try { bytes = fs.statSync(a.ruta).size; existe = true; } catch (_) {}
+    return { ...a, existe, bytes, copia: a.tipo !== 'archivo' };
+  }).sort((x, y) => (y.fecha || '').localeCompare(x.fecha || ''));
+}
+
+ipcMain.handle('apuntes:list', (_e, perfilId) => {
+  exigeEntrada();
+  const lista = listarApuntes(perfilId);
+  let totalCopias = 0;
+  try { for (const f of fs.readdirSync(dirFuentes())) totalCopias += fs.statSync(path.join(dirFuentes(), f)).size; } catch (_) {}
+  let datos = 0;
+  try { datos = fs.statSync(store.file).size; } catch (_) {}
+  return { lista, totalCopias, datos, guardarApuntes: store.data.guardarApuntes };
+});
+
+// Borra apuntes: las copias se eliminan del disco; de los archivos del alumno solo se
+// olvida la referencia (el archivo original no se toca).
+ipcMain.handle('apuntes:borrar', (_e, rutas) => {
+  exigeEntrada();
+  const set = new Set(rutas || []);
+  for (const m of store.data.materiales) {
+    if (m.fuentesGuardadas) m.fuentesGuardadas = m.fuentesGuardadas.filter((f) => !set.has(f.ruta));
+  }
+  store.save();
+  const dir = path.resolve(dirFuentes());
+  for (const r of set) {
+    if (path.resolve(r).startsWith(dir + path.sep)) fs.rmSync(r, { force: true });
+  }
+  return true;
+});
+
+ipcMain.handle('apuntes:usar', (_e, rutas) => {
+  exigeEntrada();
+  const todos = listarApuntes(null);
+  return (rutas || []).map((r) => todos.find((a) => a.ruta === r)).filter((a) => a && a.existe).map((a) => {
+    const f = { tipo: a.tipo, ruta: a.ruta, nombre: a.nombre };
+    if (a.tipo === 'captura-guardada') {
+      const { nativeImage } = require('electron');
+      f.miniatura = nativeImage.createFromPath(a.ruta).resize({ width: 220 }).toDataURL();
+    }
+    return f;
+  });
+});
+
+ipcMain.handle('apuntes:guardarCopias', (_e, v) => { exigeCompleto(); store.data.guardarApuntes = !!v; store.save(); return true; });
+
 // ---------- Acceso con clave ----------
 ipcMain.handle('acceso:estado', () => ({
   hayClave: store.hasClave(), ...estado, hayApiKey: !!store.data.apiKey,
@@ -148,7 +210,17 @@ ipcMain.handle('perfiles:borrar', (_e, id) => { exigeCompleto(); store.deletePer
 
 // ---------- Materiales ----------
 ipcMain.handle('materiales:list', (_e, perfilId) => { exigeEntrada(); return store.listMateriales(perfilId); });
-ipcMain.handle('materiales:borrar', (_e, id) => { exigeEntrada(); store.deleteMaterial(id); return true; });
+ipcMain.handle('materiales:borrar', (_e, id) => {
+  exigeEntrada();
+  const mat = store.getMaterial(id);
+  store.deleteMaterial(id);
+  // Borra las copias de páginas importadas que ya no usa ningún otro material.
+  const enUso = new Set(store.data.materiales.flatMap((m) => (m.fuentesGuardadas || []).map((f) => f.ruta)));
+  for (const f of (mat && mat.fuentesGuardadas) || []) {
+    if (f.tipo !== 'archivo' && !enUso.has(f.ruta)) fs.rmSync(f.ruta, { force: true });
+  }
+  return true;
+});
 ipcMain.handle('materiales:resultado', (_e, id, r) => { exigeEntrada(); store.addResultado(id, r); return true; });
 
 ipcMain.handle('archivos:elegir', async () => {
@@ -164,6 +236,54 @@ ipcMain.handle('archivos:elegir', async () => {
   return r.filePaths.filter(tipoDeArchivo).map((ruta) => ({ tipo: 'archivo', ruta, nombre: path.basename(ruta) }));
 });
 
+// Guarda una copia de las páginas importadas (capturas y textos) para poder
+// hacer más adelante exámenes nuevos del mismo tema. Los archivos del alumno
+// se recuerdan por su ruta.
+const dirFuentes = () => path.join(app.getPath('userData'), 'fuentes');
+
+function persistirFuentes(fuentes) {
+  const dir = dirFuentes();
+  fs.mkdirSync(dir, { recursive: true });
+  return fuentes.map((f) => {
+    if (f.tipo === 'archivo') return { tipo: 'archivo', ruta: f.ruta, nombre: f.nombre };
+    if (f.tipo === 'captura-guardada' || f.tipo === 'texto-guardado') return { tipo: f.tipo, ruta: f.ruta, nombre: f.nombre };
+    if (!store.data.guardarApuntes) return null;
+    const id = crypto.randomUUID();
+    if (f.tipo === 'captura') {
+      const ruta = path.join(dir, id + '.png');
+      fs.writeFileSync(ruta, Buffer.from(f.png, 'base64'));
+      return { tipo: 'captura-guardada', ruta, nombre: f.nombre };
+    }
+    const ruta = path.join(dir, id + '.txt');
+    fs.writeFileSync(ruta, f.texto || '', 'utf8');
+    return { tipo: 'texto-guardado', ruta, nombre: f.nombre };
+  }).filter(Boolean);
+}
+
+function recuperarFuente(f) {
+  if (!f || !f.ruta || !fs.existsSync(f.ruta)) return null;
+  if (f.tipo === 'captura-guardada') return { tipo: 'captura', nombre: f.nombre, png: fs.readFileSync(f.ruta).toString('base64') };
+  if (f.tipo === 'texto-guardado') return { tipo: 'texto', nombre: f.nombre, texto: fs.readFileSync(f.ruta, 'utf8') };
+  return { tipo: 'archivo', ruta: f.ruta, nombre: f.nombre };
+}
+
+async function generarYGuardar({ perfil, tipo, bloques, opciones, extra }) {
+  let r;
+  try {
+    r = await generarMaterial({ apiKey: store.data.apiKey, perfil, tipo, bloques, opciones });
+  } catch (e) {
+    if (e && e.coste) store.anotarGasto(e.coste); // también se paga una respuesta fallida
+    throw e;
+  }
+  const { datos, coste, tokens } = r;
+  store.anotarGasto(coste);
+  return store.addMaterial({
+    perfilId: perfil.id, tipo, datos, coste, tokens, materia: opciones.materia || datos.materia || '',
+    config: { numPreguntas: opciones.numPreguntas || null, dificultad: opciones.dificultad || null, tiposPregunta: opciones.tiposPregunta || null },
+    ...extra,
+  });
+}
+
 ipcMain.handle('generar', async (_e, { perfilId, tipo, fuentes, opciones }) => {
   exigeEntrada();
   if (estado.muestra) {
@@ -174,21 +294,37 @@ ipcMain.handle('generar', async (_e, { perfilId, tipo, fuentes, opciones }) => {
   if (!perfil) throw new Error('Elige primero un alumno.');
   if (!fuentes || !fuentes.length) throw new Error('Añade al menos un archivo o página.');
   const bloques = [];
-  for (const f of fuentes) bloques.push(...await fuenteABloques(f));
-  let r;
-  try {
-    r = await generarMaterial({ apiKey: store.data.apiKey, perfil, tipo, bloques, opciones });
-  } catch (e) {
-    if (e && e.coste) store.anotarGasto(e.coste); // también se paga una respuesta fallida
-    throw e;
+  for (const f of fuentes) {
+    const real = f.tipo === 'captura-guardada' || f.tipo === 'texto-guardado' ? recuperarFuente(f) : f;
+    if (!real) throw new Error(`"${f.nombre}" ya no está guardado. Quítalo de la lista.`);
+    bloques.push(...await fuenteABloques(real));
   }
-  const { datos, coste, tokens } = r;
-  store.anotarGasto(coste);
-  if (estado.muestra) store.demoGastarUso();
-  return store.addMaterial({
-    perfilId, tipo, datos, coste, tokens, materia: opciones.materia || datos.materia || '',
-    fuentes: fuentes.map((f) => f.nombre),
+  const mat = await generarYGuardar({
+    perfil, tipo, bloques, opciones,
+    extra: { fuentes: fuentes.map((f) => f.nombre), fuentesGuardadas: persistirFuentes(fuentes) },
   });
+  if (estado.muestra) store.demoGastarUso();
+  return mat;
+});
+
+// Examen online nuevo, configurado, sobre el mismo tema que un material ya hecho.
+ipcMain.handle('examenOnline', async (_e, { materialId, numPreguntas, dificultad, tiposPregunta }) => {
+  exigeCompleto(); // el modo muestra no incluye exámenes
+  const base = store.getMaterial(materialId);
+  if (!base) throw new Error('No encuentro ese material.');
+  const perfil = store.listPerfiles().find((p) => p.id === base.perfilId);
+  const bloques = [];
+  const guardadas = (base.fuentesGuardadas || []).map(recuperarFuente).filter(Boolean);
+  for (const f of guardadas) {
+    try { bloques.push(...await fuenteABloques(f)); } catch (_) { /* archivo movido o borrado */ }
+  }
+  bloques.push({ type: 'text', text: `Material de estudio ya preparado sobre este tema (úsalo como guía del temario):\n${JSON.stringify(base.datos)}` });
+  const opciones = { materia: base.materia, numPreguntas, dificultad, tiposPregunta, online: true };
+  const mat = await generarYGuardar({
+    perfil, tipo: 'examen', bloques, opciones,
+    extra: { fuentes: base.fuentes || [], fuentesGuardadas: base.fuentesGuardadas || [], online: true, origen: base.id },
+  });
+  return mat;
 });
 
 ipcMain.handle('exportar', async (_e, { materialId, formato, color, conSoluciones }) => {

@@ -86,22 +86,47 @@ function systemPrompt(perfil) {
   ].join('\n');
 }
 
+const DIFICULTAD = {
+  facil: 'Dificultad FÁCIL: preguntas de repaso y refuerzo, directas, sobre lo más importante del tema.',
+  normal: 'Dificultad NORMAL: la de un examen típico de clase para su curso.',
+  dificil: 'Dificultad DIFÍCIL: preguntas de ampliación que obliguen a razonar, relacionar ideas y aplicar lo aprendido (sin salirse del temario).',
+};
+const TIPOS_PREGUNTA = {
+  mezcla: 'mezclando tipos de pregunta adecuados a la materia y a la edad',
+  test: 'usando SOLO preguntas de tipo "opcion_multiple" y "verdadero_falso"',
+  escribir: 'usando SOLO preguntas de tipo "respuesta_corta" y "rellenar_hueco"',
+};
+
+function numPreguntas(n) {
+  const v = Math.round(Number(n));
+  return v ? Math.max(3, Math.min(30, v)) : 0;
+}
+
 function peticion(tipo, perfil, opciones) {
-  const partes = [`Con el material adjunto, prepara ${TIPOS[tipo] || TIPOS.resumen}.`];
+  const n = numPreguntas(opciones.numPreguntas);
+  const conPreguntas = tipo === 'ejercicios' || tipo === 'examen';
+  const que = conPreguntas && n
+    ? (tipo === 'examen' ? `un EXAMEN de ${n} preguntas` : `una HOJA DE EJERCICIOS de ${n} preguntas, de menos a más dificultad`)
+    : (TIPOS[tipo] || TIPOS.resumen);
+  const partes = [`Con el material adjunto, prepara ${que}.`];
+  if (opciones.online) partes.push('Es para hacerlo en el ordenador: cada pregunta debe poder corregirse sola, con una única respuesta correcta clara. No repitas literalmente las preguntas que ya traiga el material.');
   if (opciones.materia) partes.push(`Materia: ${opciones.materia}.`);
   if (opciones.indicaciones) partes.push(`Indicaciones del alumno o de sus padres: ${opciones.indicaciones}`);
   if (tipo === 'resumen') partes.push('Rellena "introduccion", "secciones", "vocabulario" y "consejo_final". Añade además 3 preguntas rápidas de repaso en "preguntas".');
   if (tipo === 'esquema') partes.push('Rellena "esquema" (y "vocabulario" si hay términos clave).');
   if (tipo === 'ejercicios' || tipo === 'examen') {
-    partes.push('Rellena "preguntas" mezclando tipos de pregunta adecuados a la materia y a la edad.');
-    if (/ingl|english/i.test(opciones.materia || '')) partes.push('Como es inglés, incluye 2 o 3 preguntas de tipo "pronunciacion" con frases del tema.');
+    partes.push(`Rellena "preguntas" ${TIPOS_PREGUNTA[opciones.tiposPregunta] || TIPOS_PREGUNTA.mezcla}.`);
+    if (n) partes.push(`Tiene que haber EXACTAMENTE ${n} preguntas en "preguntas", ni una más ni una menos. Si el material es corto, pregunta por detalles, ejemplos y aplicaciones.`);
+    partes.push(DIFICULTAD[opciones.dificultad] || DIFICULTAD.normal);
+    if (/ingl|english/i.test(opciones.materia || '') && opciones.tiposPregunta !== 'test' && opciones.tiposPregunta !== 'escribir') partes.push('Como es inglés, incluye 2 o 3 preguntas de tipo "pronunciacion" con frases del tema.');
   }
   return partes.join('\n');
 }
 
 function crearCliente(apiKey) {
   if (!apiKey) throw new Error('Falta la clave de la API de Claude. Ve a Ajustes (zona de padres) y pégala.');
-  return new Anthropic({ apiKey, maxRetries: 3, timeout: 10 * 60 * 1000 });
+  // ESTUDIA_API_URL solo se usa en las pruebas automáticas (servidor simulado).
+  return new Anthropic({ apiKey, maxRetries: 3, timeout: 10 * 60 * 1000, ...(process.env.ESTUDIA_API_URL ? { baseURL: process.env.ESTUDIA_API_URL } : {}) });
 }
 
 async function llamar(client, body, conFallback) {
@@ -170,4 +195,4 @@ function traducirError(e) {
   return e instanceof Error ? e : new Error(String(e));
 }
 
-module.exports = { generarMaterial, costeDeUso, PRECIOS, ESQUEMA, systemPrompt, peticion, normaliza, limpiar, MODELO };
+module.exports = { numPreguntas, generarMaterial, costeDeUso, PRECIOS, ESQUEMA, systemPrompt, peticion, normaliza, limpiar, MODELO };

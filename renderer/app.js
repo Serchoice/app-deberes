@@ -206,6 +206,7 @@ async function entrarPerfil(p) {
   $('nombreAlumno').textContent = `${p.tema === 'infantil' ? '¡Hola, ' + p.nombre + '! 👋' : p.nombre} · ${p.curso}`;
   actualizarModo();
   pintarSaldo();
+  pintarPrefs();
   $('ultimoCoste').hidden = true;
   pintarFuentes();
   await cargarMateriales();
@@ -233,6 +234,58 @@ $('btnArchivos').onclick = async () => {
   } catch (e) { $('genError').textContent = msgError(e); }
 };
 $('btnAula').onclick = () => api.abrirAulaVirtual();
+$('btnApuntes').onclick = abrirApuntes;
+
+const tamano = (b) => (b >= 1048576 ? `${(b / 1048576).toLocaleString('es-ES', { maximumFractionDigits: 1 })} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
+
+// Gestor de apuntes guardados: reutilizarlos o borrarlos.
+async function abrirApuntes() {
+  const r = await api.apuntes.list(S.perfil.id);
+  const ic = (a) => (!a.copia ? '📎' : a.tipo === 'captura-guardada' ? '🖼️' : '📄');
+  const estado = (a) => (!a.existe ? '<small style="color:#c0392b">ya no existe</small>' : !a.copia ? '<small>archivo de tu PC (no ocupa espacio aquí)</small>' : '');
+  const c = modal(`<h2>🗂 Mis apuntes guardados</h2>
+    <p class="nota">Son las páginas que has importado del Aula Virtual y los archivos que has usado. Sirven para volver a hacer resúmenes o exámenes sin importarlos otra vez. <b>Guardarlos no gasta saldo</b>; solo se gasta al pulsar Resumen, Esquema, Ejercicios o Examen.</p>
+    ${r.lista.length ? `<label><input type="checkbox" id="aTodos"> Seleccionar todos</label>
+    <ul class="tabla-apuntes">${r.lista.map((a, i) => `<li><input type="checkbox" data-i="${i}"> ${ic(a)}
+      <div class="nom"><b title="${esc(a.nombre)}">${esc(a.nombre)}</b><small>${new Date(a.fecha).toLocaleDateString('es-ES')} · usado en: ${esc(a.materiales.join(', '))}</small> ${estado(a)}</div>
+      <span class="tam">${a.copia && a.existe ? tamano(a.bytes) : '—'}</span></li>`).join('')}</ul>`
+    : '<p class="vacio" style="padding:20px">No hay apuntes guardados.</p>'}
+    <p class="nota">Espacio que ocupan las copias guardadas (todos los alumnos): <b>${tamano(r.totalCopias)}</b> · datos de la app: ${tamano(r.datos)}</p>
+    <label><input type="checkbox" id="aGuardar" ${r.guardarApuntes ? 'checked' : ''} ${S.acceso.desbloqueado ? '' : 'disabled'}> Guardar una copia de las páginas que importe a partir de ahora ${S.acceso.desbloqueado ? '' : '<small>(necesita la clave)</small>'}</label>
+    <p class="error" id="mErr"></p>
+    <div class="acciones"><button class="btn sec rojo" id="aBorrar" disabled>🗑 Borrar seleccionados</button><span class="sep"></span>
+      <button class="btn sec" id="mNo">Cerrar</button><button class="btn" id="aUsar" disabled>Usar seleccionados</button></div>`);
+  const checks = [...c.querySelectorAll('input[data-i]')];
+  const elegidos = () => checks.filter((x) => x.checked).map((x) => r.lista[Number(x.dataset.i)]);
+  const refrescar = () => {
+    const sel = elegidos();
+    c.querySelector('#aBorrar').disabled = !sel.length;
+    c.querySelector('#aUsar').disabled = !sel.some((a) => a.existe);
+    c.querySelector('#aBorrar').textContent = sel.length ? `🗑 Borrar ${sel.length}` : '🗑 Borrar seleccionados';
+  };
+  checks.forEach((x) => { x.onchange = refrescar; });
+  if (c.querySelector('#aTodos')) c.querySelector('#aTodos').onchange = (e) => { checks.forEach((x) => { x.checked = e.target.checked; }); refrescar(); };
+  c.querySelector('#aGuardar').onchange = (e) => api.apuntes.guardarCopias(e.target.checked);
+  c.querySelector('#mNo').onclick = cerrarModal;
+  c.querySelector('#aUsar').onclick = async () => {
+    const nuevos = await api.apuntes.usar(elegidos().map((a) => a.ruta));
+    for (const f of nuevos) if (!S.fuentes.some((x) => x.ruta === f.ruta)) S.fuentes.push(f);
+    pintarFuentes(); cerrarModal();
+  };
+  c.querySelector('#aBorrar').onclick = async () => {
+    const sel = elegidos();
+    const copias = sel.filter((a) => a.copia).length;
+    const conf = modal(`<h2>¿Borrar ${sel.length} apunte${sel.length > 1 ? 's' : ''}?</h2>
+      <p>${copias ? `Se borrarán ${copias} copia${copias > 1 ? 's' : ''} guardada${copias > 1 ? 's' : ''}. ` : ''}Los archivos de tu PC no se tocan. Los resúmenes y exámenes ya hechos se conservan.</p>
+      <div class="acciones"><button class="btn sec" id="mNo">Cancelar</button><button class="btn" id="mSi">Sí, borrar</button></div>`);
+    conf.querySelector('#mNo').onclick = abrirApuntes;
+    conf.querySelector('#mSi').onclick = async () => {
+      await api.apuntes.borrar(sel.map((a) => a.ruta));
+      S.fuentes = S.fuentes.filter((f) => !sel.some((a) => a.ruta === f.ruta)); pintarFuentes();
+      abrirApuntes();
+    };
+  };
+}
 api.onFuente((f) => { S.fuentes.push(f); pintarFuentes(); });
 
 function pintarFuentes() {
@@ -242,7 +295,8 @@ function pintarFuentes() {
   $('listaFuentes').querySelectorAll('[data-quitar]').forEach((b) => { b.onclick = () => { S.fuentes.splice(Number(b.dataset.quitar), 1); pintarFuentes(); }; });
 }
 function iconoFuente(f) {
-  if (f.tipo === 'texto') return '📄';
+  if (f.tipo === 'texto' || f.tipo === 'texto-guardado') return '📄';
+  if (f.tipo === 'captura-guardada') return '🖼️';
   const n = f.nombre.toLowerCase();
   return n.endsWith('.pdf') ? '📕' : n.endsWith('.docx') ? '📘' : '🖼️';
 }
@@ -258,7 +312,10 @@ document.querySelectorAll('.tipo').forEach((b) => {
       const mat = await api.generar({
         perfilId: S.perfil.id, tipo,
         fuentes: S.fuentes.map(({ miniatura, ...f }) => f),
-        opciones: { materia: $('materia').value, indicaciones: $('indicaciones').value.trim() },
+        opciones: {
+          materia: $('materia').value, indicaciones: $('indicaciones').value.trim(),
+          ...(tipo === 'ejercicios' || tipo === 'examen' ? { numPreguntas: Number($('numPreg').value), dificultad: $('dificultad').value, tiposPregunta: prefsExamen().tiposPregunta } : {}),
+        },
       });
       S.acceso = await api.acceso.estado(); actualizarModo(); pintarSaldo();
       if (mat.coste != null) {
@@ -281,7 +338,7 @@ async function cargarMateriales() {
   $('listaMateriales').innerHTML = S.materiales.length ? S.materiales.map((m) => {
     const ult = (m.resultados || []).slice(-1)[0];
     return `<li data-id="${m.id}" class="${S.material && S.material.id === m.id ? 'activo' : ''}">${ic[m.tipo] || '📄'} ${esc(m.datos.titulo)}
-      <small>${Render.NOMBRES[m.tipo] || ''} · ${esc(m.materia || m.datos.materia || '')} · ${new Date(m.creado).toLocaleDateString('es-ES')}${ult ? ` · última nota ${ult.nota}` : ''}${m.coste != null ? ` · ${costeTxt(m.coste)}` : ''}</small></li>`;
+      <small>${m.online ? 'Examen online' : Render.NOMBRES[m.tipo] || ''}${m.config && m.config.numPreguntas ? ` (${m.datos.preguntas.length} preg., ${{ facil: 'fácil', normal: 'normal', dificil: 'difícil' }[m.config.dificultad] || 'normal'})` : ''} · ${esc(m.materia || m.datos.materia || '')} · ${new Date(m.creado).toLocaleDateString('es-ES')}${ult ? ` · última nota ${ult.nota}` : ''}${m.coste != null ? ` · ${costeTxt(m.coste)}` : ''}</small></li>`;
   }).join('') : '<li class="nota">Aún no hay materiales.</li>';
   $('listaMateriales').querySelectorAll('li[data-id]').forEach((li) => {
     li.onclick = () => verMaterial(S.materiales.find((m) => m.id === li.dataset.id));
@@ -316,6 +373,19 @@ function alertaSimple(titulo, texto) {
   const c = modal(`<h2>${esc(titulo)}</h2><p>${esc(texto)}</p><div class="acciones"><button class="btn" id="mSi">Vale</button></div>`);
   c.querySelector('#mSi').onclick = cerrarModal;
 }
+
+// ======================= PREFERENCIAS DE EXAMEN =======================
+const PREF_DEF = { numPreguntas: 10, dificultad: 'normal', tiposPregunta: 'mezcla' };
+function prefsExamen() {
+  try { return { ...PREF_DEF, ...JSON.parse(localStorage.getItem('examen:' + S.perfil.id) || '{}') }; } catch (_) { return { ...PREF_DEF }; }
+}
+function guardarPrefs(p) { localStorage.setItem('examen:' + S.perfil.id, JSON.stringify({ ...prefsExamen(), ...p })); }
+function pintarPrefs() {
+  const p = prefsExamen();
+  $('numPreg').value = String(p.numPreguntas); $('dificultad').value = p.dificultad;
+}
+$('numPreg').onchange = () => guardarPrefs({ numPreguntas: Number($('numPreg').value) });
+$('dificultad').onchange = () => guardarPrefs({ dificultad: $('dificultad').value });
 
 // ======================= DESCANSOS =======================
 function iniciarDescanso() {
@@ -365,11 +435,58 @@ function esCorrecta(p, resp) {
   return !Number.isNaN(num(r)) && validas.some((v) => !Number.isNaN(num(v)) && Math.abs(num(v) - num(r)) < 1e-9);
 }
 
-$('btnExamenOnline').onclick = () => {
-  Q.preguntas = S.material.datos.preguntas.slice();
+function empezarQuiz(preguntas, desordenar) {
+  Q.preguntas = preguntas.slice();
+  if (desordenar) Q.preguntas.sort(() => Math.random() - 0.5);
   Q.i = 0; Q.puntos = 0; Q.detalle = [];
   mostrar('quiz');
   pintarPregunta();
+}
+
+// Configuración del examen online antes de empezar.
+$('btnExamenOnline').onclick = () => {
+  const m = S.material;
+  const existentes = (m.datos.preguntas || []).length;
+  const p = prefsExamen();
+  const sel = (id, ops, v) => `<select id="${id}">${ops.map(([k, t]) => `<option value="${k}" ${String(k) === String(v) ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
+  const sinSaldo = S.acceso.saldo && S.acceso.saldo.recargado > 0 && S.acceso.saldo.restante <= 0;
+  const c = modal(`<h2>🎯 Configurar el examen</h2>
+    <p>Tema: <b>${esc(m.datos.titulo)}</b></p>
+    <label><input type="radio" name="origen" value="nuevas" checked> Preguntas nuevas hechas por la IA <small>(aprox. 0,05–0,20 $)</small></label>
+    <label><input type="radio" name="origen" value="existentes" ${existentes ? '' : 'disabled'}> Usar las ${existentes} preguntas que ya tiene este material <small>(gratis)</small></label>
+    <div id="cfgNuevas" style="margin-top:10px">
+      <div class="fila">
+        <label style="flex:1">Nº de preguntas${sel('cNum', [5, 10, 15, 20, 25, 30].map((n) => [n, n]), p.numPreguntas)}</label>
+        <label style="flex:1">Dificultad${sel('cDif', [['facil', 'Fácil'], ['normal', 'Normal'], ['dificil', 'Difícil']], p.dificultad)}</label>
+        <label style="flex:1.4">Tipo de preguntas${sel('cTipos', [['mezcla', 'Mezcla'], ['test', 'Solo tipo test'], ['escribir', 'Solo escribir la respuesta']], p.tiposPregunta)}</label>
+      </div>
+      ${sinSaldo ? '<p class="aviso-saldo">Según la estimación no queda saldo; puede fallar.</p>' : ''}
+    </div>
+    <label><input type="checkbox" id="cDesordenar" checked> Desordenar las preguntas</label>
+    <p class="error" id="mErr"></p>
+    <div class="acciones"><button class="btn sec" id="mNo">Cancelar</button><button class="btn verde" id="mSi">¡Empezar!</button></div>`);
+  const actualizar = () => { c.querySelector('#cfgNuevas').hidden = c.querySelector('input[name=origen]:checked').value !== 'nuevas'; };
+  c.querySelectorAll('input[name=origen]').forEach((r) => { r.onchange = actualizar; });
+  c.querySelector('#mNo').onclick = cerrarModal;
+  c.querySelector('#mSi').onclick = async () => {
+    const desordenar = c.querySelector('#cDesordenar').checked;
+    if (c.querySelector('input[name=origen]:checked').value === 'existentes') { cerrarModal(); empezarQuiz(m.datos.preguntas, desordenar); return; }
+    const cfg = { numPreguntas: Number(c.querySelector('#cNum').value), dificultad: c.querySelector('#cDif').value, tiposPregunta: c.querySelector('#cTipos').value };
+    guardarPrefs(cfg); pintarPrefs();
+    cerrarModal();
+    $('cargandoTexto').textContent = `Preparando ${cfg.numPreguntas} preguntas…`;
+    $('cargando').hidden = false;
+    try {
+      const nuevo = await api.examenOnline({ materialId: m.id, ...cfg });
+      S.acceso = await api.acceso.estado(); pintarSaldo();
+      await cargarMateriales();
+      verMaterial(nuevo);
+      empezarQuiz(nuevo.datos.preguntas, desordenar);
+    } catch (e) {
+      S.acceso = await api.acceso.estado(); pintarSaldo();
+      alertaSimple('No se pudo preparar el examen', msgError(e));
+    } finally { $('cargando').hidden = true; }
+  };
 };
 $('btnSalirQuiz').onclick = () => { speechSynthesis.cancel(); mostrar('principal'); };
 
@@ -517,7 +634,7 @@ async function final() {
     ${premio ? `<div class="premio">🎁 ¡Has conseguido un premio!<br><b>${esc(premio.premio)}</b><br><small>Enséñaselo a tus padres.</small></div>`
     : sig ? `<div class="premio">🎯 Con un <b>${sig.minimo}</b> conseguirías: <b>${esc(sig.premio)}</b>. ¡Inténtalo otra vez!</div>` : ''}
     <div class="botones" style="justify-content:center"><button class="btn sec" id="qRepetir">🔁 Repetir</button><button class="btn" id="qVolver">Volver</button></div></div>`;
-  $('qRepetir').onclick = () => $('btnExamenOnline').click();
+  $('qRepetir').onclick = () => empezarQuiz(Q.preguntas, true);
   $('qVolver').onclick = async () => { await cargarMateriales(); mostrar('principal'); };
 }
 
