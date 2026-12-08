@@ -11,6 +11,7 @@ const { prepararJuegos } = require('./src/juegos');
 const conJuegos = (datos, opciones) => ({ ...datos, preguntas: prepararJuegos(datos.preguntas, { semilla: Date.now() & 0xffff, dificultad: opciones.dificultad }) });
 const leer = require('./src/leer');
 const { exportarPDF, exportarDOCX } = require('./src/export');
+const D = require('./src/destacados');
 
 const NOMBRE_APP = 'EstudIA · Sello Sergio Moral';
 const LIMITE_MUESTRA = 2; // generaciones al día en modo muestra
@@ -87,18 +88,59 @@ ipcMain.handle('nav:ir', (_e, accion, url) => {
   if (accion === 'url' && url) wc.loadURL(/^https?:\/\//.test(url) ? url : 'https://' + url);
 });
 // Importa la página que se está viendo (una a una, nada de descargas masivas).
+// Se ejecuta dentro de la página del libro: busca lo que está en color, con
+// fondo resaltado, en negrita, en recuadros o en listas de viñetas.
+const SCRIPT_DESTACADOS = `(() => {
+  const out = []; const vistos = new Set();
+  const rgb = (c) => { const m = String(c).match(/rgba?\\(([^)]+)\\)/); if (!m) return null; const v = m[1].split(',').map(Number); return { r: v[0], g: v[1], b: v[2], a: v.length > 3 ? v[3] : 1 }; };
+  const sat = (c) => Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b);
+  const texto = (el) => (el.innerText || '').replace(/\\s+/g, ' ').trim();
+  const add = (el, motivo, max = 450) => { const t = texto(el); if (t.length < 3 || t.length > max) return; const k = motivo + '|' + t; if (vistos.has(k)) return; vistos.add(k); out.push({ texto: t, motivos: [motivo] }); };
+  const docs = [document];
+  for (const f of document.querySelectorAll('iframe')) { try { if (f.contentDocument && f.contentDocument.body) docs.push(f.contentDocument); } catch (e) {} }
+  for (const doc of docs) {
+    const win = doc.defaultView || window;
+    for (const el of doc.body.querySelectorAll('*')) {
+      if (out.length > 400) break;
+      const tag = el.tagName;
+      if (/^(SCRIPT|STYLE|NOSCRIPT|SVG|BUTTON|NAV|HEADER|FOOTER|INPUT|SELECT|TEXTAREA|H1|H2|H3)$/i.test(tag)) continue;
+      if (!el.getClientRects().length) continue;
+      const st = win.getComputedStyle(el);
+      if (st.visibility === 'hidden' || st.display === 'none') continue;
+      const propio = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim().length > 1);
+      if (propio) {
+        if (tag === 'MARK') add(el, 'resaltado');
+        if (parseInt(st.fontWeight, 10) >= 600 || tag === 'B' || tag === 'STRONG') add(el, 'negrita', 200);
+        const c = rgb(st.color); if (c && sat(c) >= 60 && Math.max(c.r, c.g, c.b) >= 70) add(el, 'color');
+        if (/underline/.test(st.textDecorationLine || '')) add(el, 'negrita', 200);
+      }
+      const bg = rgb(st.backgroundColor);
+      if (bg && bg.a > 0.25 && !(bg.r >= 238 && bg.g >= 238 && bg.b >= 238) && el.children.length < 25) add(el, /^(inline|inline-block)$/.test(st.display) ? 'resaltado' : 'recuadro', 700);
+      const lados = ['Top', 'Right', 'Bottom', 'Left'].filter((l) => parseFloat(st['border' + l + 'Width']) > 0 && st['border' + l + 'Style'] !== 'none');
+      if (lados.length >= 3 && !/^inline/.test(st.display)) add(el, 'recuadro', 700);
+      if (tag === 'LI') add(el, 'vineta', 300);
+    }
+  }
+  return out;
+})()`;
+
+async function destacadosDePagina(wc) {
+  try { return D.unir(await wc.executeJavaScript(SCRIPT_DESTACADOS, true)); } catch (_) { return []; }
+}
+
 ipcMain.handle('nav:importar', async (_e, modo) => {
   if (!navegador) return null;
   const wc = navegador.vista.webContents;
   const nombre = (wc.getTitle() || 'Página del Aula Virtual').slice(0, 80);
   let fuente;
+  const destacados = await destacadosDePagina(wc);
   if (modo === 'texto') {
     const texto = await wc.executeJavaScript('document.body ? document.body.innerText : ""', true);
     if (!texto || texto.trim().length < 20) throw new Error('Esta página no tiene texto que se pueda copiar. Usa "Importar como imagen".');
-    fuente = { tipo: 'texto', nombre, texto: texto.slice(0, 200000) };
+    fuente = { tipo: 'texto', nombre, texto: texto.slice(0, 200000), destacados };
   } else {
     const img = await wc.capturePage();
-    fuente = { tipo: 'captura', nombre, png: img.toPNG().toString('base64'), miniatura: img.resize({ width: 220 }).toDataURL() };
+    fuente = { tipo: 'captura', nombre, png: img.toPNG().toString('base64'), miniatura: img.resize({ width: 220 }).toDataURL(), destacados };
   }
   // Se guarda ya en «Mis apuntes» (si está activada la opción de guardar copias).
   if (store.data.guardarApuntes && perfilActivo) {
@@ -147,7 +189,7 @@ ipcMain.handle('apuntes:borrar', (_e, rutas, perfilId) => {
   store.quitarApuntes(perfilId || perfilActivo, rutas || []);
   const dir = path.resolve(dirFuentes());
   for (const r of rutas || []) {
-    if (path.resolve(r).startsWith(dir + path.sep) && !store.rutaEnUso(r)) fs.rmSync(r, { force: true });
+    if (path.resolve(r).startsWith(dir + path.sep) && !store.rutaEnUso(r)) borrarCopia(r);
   }
   return true;
 });
@@ -227,7 +269,7 @@ function borrarMateriales(ids) {
   const mats = ids.map((id) => store.getMaterial(id)).filter(Boolean);
   ids.forEach((id) => store.deleteMaterial(id));
   for (const f of mats.flatMap((m) => m.fuentesGuardadas || [])) {
-    if (f.tipo !== 'archivo' && !store.rutaEnUso(f.ruta)) fs.rmSync(f.ruta, { force: true });
+    if (f.tipo !== 'archivo' && !store.rutaEnUso(f.ruta)) borrarCopia(f.ruta);
   }
 }
 ipcMain.handle('materiales:resultado', (_e, id, r) => { exigeEntrada(); store.addResultado(id, r); return true; });
@@ -252,6 +294,19 @@ ipcMain.handle('archivos:elegir', async () => {
 // se recuerdan por su ruta.
 const dirFuentes = () => path.join(app.getPath('userData'), 'fuentes');
 
+// Lo destacado de cada página importada se guarda al lado, en un .dest.json.
+const rutaDestacados = (ruta) => `${ruta}.dest.json`;
+function borrarCopia(ruta) {
+  fs.rmSync(ruta, { force: true });
+  fs.rmSync(rutaDestacados(ruta), { force: true });
+}
+function guardarDestacados(ruta, destacados) {
+  if (destacados && destacados.length) { try { fs.writeFileSync(rutaDestacados(ruta), JSON.stringify(destacados), 'utf8'); } catch (_) {} }
+}
+function leerDestacados(ruta) {
+  try { return JSON.parse(fs.readFileSync(rutaDestacados(ruta), 'utf8')); } catch (_) { return []; }
+}
+
 function persistirFuentes(fuentes) {
   const dir = dirFuentes();
   fs.mkdirSync(dir, { recursive: true });
@@ -263,18 +318,20 @@ function persistirFuentes(fuentes) {
     if (f.tipo === 'captura') {
       const ruta = path.join(dir, id + '.png');
       fs.writeFileSync(ruta, Buffer.from(f.png, 'base64'));
+      guardarDestacados(ruta, f.destacados);
       return { tipo: 'captura-guardada', ruta, nombre: f.nombre };
     }
     const ruta = path.join(dir, id + '.txt');
     fs.writeFileSync(ruta, f.texto || '', 'utf8');
+    guardarDestacados(ruta, f.destacados);
     return { tipo: 'texto-guardado', ruta, nombre: f.nombre };
   }).filter(Boolean);
 }
 
 function recuperarFuente(f) {
   if (!f || !f.ruta || !fs.existsSync(f.ruta)) return null;
-  if (f.tipo === 'captura-guardada') return { tipo: 'captura', nombre: f.nombre, png: fs.readFileSync(f.ruta).toString('base64') };
-  if (f.tipo === 'texto-guardado') return { tipo: 'texto', nombre: f.nombre, texto: fs.readFileSync(f.ruta, 'utf8') };
+  if (f.tipo === 'captura-guardada') return { tipo: 'captura', nombre: f.nombre, png: fs.readFileSync(f.ruta).toString('base64'), destacados: leerDestacados(f.ruta) };
+  if (f.tipo === 'texto-guardado') return { tipo: 'texto', nombre: f.nombre, texto: fs.readFileSync(f.ruta, 'utf8'), destacados: leerDestacados(f.ruta) };
   return { tipo: 'archivo', ruta: f.ruta, nombre: f.nombre };
 }
 
@@ -299,13 +356,32 @@ async function generarYGuardar({ perfil, tipo, bloques, opciones, extra }) {
 // Modo «Sin IA (gratis)»: lee los apuntes en el propio ordenador y genera el material.
 async function textosDe(reales) {
   const textos = [];
-  for (const f of reales) textos.push({ nombre: f.nombre, texto: await leer.textoDeFuente(f) });
+  for (const f of reales) { const r = await leer.leerFuente(f); textos.push({ nombre: f.nombre, texto: r.texto, destacados: r.destacados }); }
   return textos;
+}
+
+// Para la IA: lista de lo que cada apunte destaca (color, recuadros...). Las fotos
+// no se leen aquí (la IA ya las ve), pero sí lo detectado en el Aula Virtual.
+async function bloquesDestacados(reales) {
+  const bloques = [];
+  for (const f of reales) {
+    try {
+      const { destacados } = await leer.leerFuente(f, { ocr: false });
+      const t = D.textoParaIA(f.nombre || 'apuntes', destacados);
+      if (t) bloques.push({ type: 'text', text: t });
+    } catch (_) { /* no impide generar */ }
+  }
+  return bloques;
+}
+
+function destacadosDeMaterial(d) {
+  return (d.lo_mas_importante || []).map((texto) => ({ texto, motivos: ['aviso'] }));
 }
 
 function textoDeMaterial(d) {
   return [
     d.titulo,
+    ...(d.lo_mas_importante || []).map((x) => `Recuerda: ${x}`),
     ...(d.secciones || []).map((s) => `${s.titulo}\n${s.texto}\n${(s.puntos_clave || []).join('. ')}.`),
     ...(d.vocabulario || []).map((v) => `${v.termino} es ${String(v.definicion).replace(/^[A-ZÁÉÍÓÚ]/, (c) => c.toLowerCase())}.`),
     ...(d.esquema || []).map((e) => `${e.idea}\n${(e.subideas || []).join('. ')}.`),
@@ -343,7 +419,7 @@ ipcMain.handle('generar', async (_e, { perfilId, tipo, fuentes, opciones }) => {
     if (!real) throw new Error(`"${f.nombre}" ya no está guardado. Quítalo de la lista.`);
     return real;
   }).filter(Boolean);
-  const textosMat = deMateriales.map((m) => ({ nombre: m.datos.titulo, texto: textoDeMaterial(m.datos) }));
+  const textosMat = deMateriales.map((m) => ({ nombre: m.datos.titulo, texto: textoDeMaterial(m.datos), destacados: destacadosDeMaterial(m.datos) }));
   const guardadas = persistirFuentes(normales);
   guardadas.forEach((g) => store.addApunte(perfil.id, g));
   const extra = { fuentes: fuentes.map((f) => f.nombre), fuentesGuardadas: [...guardadas, ...heredadas] };
@@ -352,6 +428,7 @@ ipcMain.handle('generar', async (_e, { perfilId, tipo, fuentes, opciones }) => {
   for (const real of reales) {
     try { bloques.push(...await fuenteABloques(real)); } catch (e) { if (!heredadas.some((h) => h.ruta === real.ruta)) throw e; }
   }
+  bloques.push(...await bloquesDestacados(reales));
   for (const t of textosMat) bloques.push({ type: 'text', text: `Material de estudio ya preparado «${t.nombre}» (úsalo como apuntes):\n${t.texto}` });
   const mat = await generarYGuardar({ perfil, tipo, bloques, opciones, extra });
   if (estado.muestra) store.demoGastarUso();
@@ -369,7 +446,7 @@ ipcMain.handle('examenOnline', async (_e, { materialId, numPreguntas, dificultad
     return generarSinIA({
       perfil, tipo: 'examen', reales,
       opciones: { materia: base.materia, numPreguntas, dificultad, tiposPregunta, juegos, semilla: Date.now() & 0xffff },
-      textosExtra: reales.length ? [] : [{ nombre: base.datos.titulo, texto: textoDeMaterial(base.datos) }],
+      textosExtra: reales.length ? [] : [{ nombre: base.datos.titulo, texto: textoDeMaterial(base.datos), destacados: destacadosDeMaterial(base.datos) }],
       extra: { fuentes: base.fuentes || [], fuentesGuardadas: base.fuentesGuardadas || [], online: true, origen: base.id },
     });
   }
@@ -378,6 +455,7 @@ ipcMain.handle('examenOnline', async (_e, { materialId, numPreguntas, dificultad
   for (const f of guardadas) {
     try { bloques.push(...await fuenteABloques(f)); } catch (_) { /* archivo movido o borrado */ }
   }
+  bloques.push(...await bloquesDestacados(guardadas));
   bloques.push({ type: 'text', text: `Material de estudio ya preparado sobre este tema (úsalo como guía del temario):\n${JSON.stringify(base.datos)}` });
   const opciones = { materia: base.materia, numPreguntas, dificultad, tiposPregunta, juegos, online: true };
   const mat = await generarYGuardar({
@@ -409,7 +487,17 @@ ipcMain.handle('exportar', async (_e, { materialId, formato, color, conSolucione
 // ---------- Arranque ----------
 app.whenReady().then(() => {
   store = new Store(app.getPath('userData'));
-  leer.configurar({ cache: path.join(app.getPath('userData'), 'cache') });
+  leer.configurar({
+    cache: path.join(app.getPath('userData'), 'cache'),
+    // Píxeles de una foto (para ver qué partes están en color o resaltadas).
+    decodificarImagen: (buf) => {
+      const { nativeImage } = require('electron');
+      const img = nativeImage.createFromBuffer(buf);
+      if (img.isEmpty()) return null;
+      const { width, height } = img.getSize();
+      return { ancho: width, alto: height, datos: img.toBitmap(), orden: 'bgra' };
+    },
+  });
   // Micrófono permitido solo para la propia app (ejercicios de pronunciación).
   session.defaultSession.setPermissionRequestHandler((wc, permiso, cb) => {
     cb(permiso === 'media' && ventana && wc.id === ventana.webContents.id);
@@ -417,8 +505,14 @@ app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
   // Comprobación del lector sin IA en la app ya instalada (solo para pruebas).
   if (process.env.ESTUDIA_AUTOTEST_OCR) {
-    leer.textoDeFuente({ tipo: 'archivo', ruta: process.env.ESTUDIA_AUTOTEST_OCR, nombre: 'prueba' })
-      .then((t) => { console.log('AUTOTEST OCR OK:', t.replace(/\s+/g, ' ').slice(0, 120)); })
+    const ruta = process.env.ESTUDIA_AUTOTEST_OCR;
+    const lista = (ds) => ds.map((d) => `${d.motivos.join('+')}: ${d.texto.slice(0, 70)}`).join(' || ');
+    // Con una página .html se prueba lo que se detecta en las páginas del Aula Virtual.
+    const prueba = /\.html?$/i.test(ruta)
+      ? (async () => { const w = new BrowserWindow({ show: false }); await w.loadFile(ruta); const ds = await destacadosDePagina(w.webContents); return `DESTACADOS: ${lista(ds)}`; })()
+      : leer.leerFuente({ tipo: 'archivo', ruta, nombre: 'prueba' }).then((r) => `${r.texto.replace(/\s+/g, ' ').slice(0, 120)} DESTACADOS: ${lista(r.destacados)}`);
+    prueba
+      .then((t) => { console.log('AUTOTEST OCR OK:', t); })
       .catch((e) => { console.log('AUTOTEST OCR FALLO:', e.message); process.exitCode = 1; })
       .finally(() => app.quit());
     return;

@@ -71,6 +71,13 @@
 
     if (d.introduccion) partes.push(`<div class="intro">${parrafos(d.introduccion)}</div>`);
 
+    // «Lo más importante»: en los exámenes y hojas de ejercicios impresas solo va
+    // en la versión con soluciones (para no chivar respuestas).
+    const conPreguntas = tipo === 'examen' || tipo === 'ejercicios';
+    if ((d.lo_mas_importante || []).length && (!conPreguntas || opciones.conSoluciones || opciones.importante)) {
+      partes.push(`<section class="importante"><h3>⭐ Lo más importante</h3><ul>${d.lo_mas_importante.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></section>`);
+    }
+
     for (const s of d.secciones || []) {
       partes.push(`<section class="seccion"><h2>${esc(s.titulo)}</h2>${parrafos(s.texto)}
         ${(s.puntos_clave || []).length ? `<div class="clave"><b>Para recordar</b><ul>${s.puntos_clave.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}</section>`);
@@ -135,6 +142,9 @@
     .mascara .letra, .mascara .letra-hueco { display: inline-block; width: 22px; height: 28px; text-align: center; font-size: 15pt; font-weight: 700; border-bottom: 2px solid #2457c5; }
     .fichas { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 4px 8px; }
     .ficha { border: 1.5px solid #2457c5; border-radius: 6px; padding: 2px 8px; font-weight: 600; }
+    .importante { border: 2.5px solid #e0731a; background: #fff6e8; border-radius: 10px; padding: 6px 14px 4px; margin: 12px 0; page-break-inside: avoid; }
+    .importante h3 { margin: 2px 0 4px; font-size: 13pt; color: #c25a00; }
+    .importante ul { margin: 0 0 4px; padding-left: 20px; } .importante li { margin-bottom: 3px; font-weight: 600; }
     .consejo { margin-top: 14px; padding: 8px 12px; border: 2px dashed #1b7a4b; border-radius: 8px; }
     .muestra { position: fixed; top: 45%; left: 10%; font-size: 60pt; color: rgba(200,0,0,.15); transform: rotate(-30deg); }
     .pie { position: fixed; bottom: -10mm; left: 0; right: 0; font-size: 8pt; color: #777; text-align: center; }

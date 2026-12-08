@@ -379,7 +379,7 @@ function verMaterial(m) {
   $('visorVacio').hidden = !!m; $('visorLleno').hidden = !m;
   document.querySelectorAll('#listaMateriales li').forEach((li) => li.classList.toggle('activo', !!m && li.dataset.id === m.id));
   if (!m) return;
-  $('contenido').innerHTML = Render.materialHTML(m, { alumno: S.perfil.nombre });
+  $('contenido').innerHTML = Render.materialHTML(m, { alumno: S.perfil.nombre, importante: true });
   $('contenido').scrollTop = 0;
   const hayPreg = (m.datos.preguntas || []).length > 0;
   $('btnExamenOnline').hidden = !hayPreg;

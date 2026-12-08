@@ -46,6 +46,7 @@ const ESQUEMA = obj({
   materia: str,
   nivel: str,
   introduccion: str,
+  lo_mas_importante: arr(str),
   secciones: arr(obj({ titulo: str, texto: str, puntos_clave: arr(str) })),
   esquema: arr(obj({ idea: str, subideas: arr(str) })),
   vocabulario: arr(obj({ termino: str, definicion: str })),
@@ -77,6 +78,14 @@ function systemPrompt(perfil) {
         : 'Puedes usar vocabulario técnico de la materia, con rigor, pero de forma clara.',
     'Escribe en español de España. Si la materia es inglés, los enunciados y explicaciones van en español y el contenido de práctica en inglés.',
     'No inventes contenidos que no estén en el material salvo para dar ejemplos o explicaciones; si algo no se lee bien, ignóralo.',
+    'LO MÁS IMPORTANTE DEL TEMA: antes de escribir, localiza lo que el propio libro o apunte destaca, porque es lo que el profesor considera esencial:',
+    '- el texto en colores, resaltado con rotulador, subrayado o en negrita;',
+    '- lo que va dentro de recuadros o cuadros de color, y los apartados «Recuerda», «Importante», «Fíjate», «Aprende», «Ten en cuenta» o similares;',
+    '- las listas de viñetas, las definiciones y los ejemplos resueltos;',
+    '- las ideas, ejemplos y tipos de ejercicio que se repiten varias veces.',
+    'Si junto a los apuntes llega una lista de «Partes destacadas detectadas automáticamente», úsala como guía (es una lectura automática y puede tener algún error; los recuadros y avisos pesan más que una palabra suelta en negrita).',
+    'Da prioridad a esas partes: que estén TODAS en el resumen o el esquema, que la mayoría de las preguntas sean sobre ellas, y que los ejercicios imiten los ejercicios y ejemplos que más se repiten en el material. Lo secundario puede aparecer, pero con menos peso.',
+    'Rellena SIEMPRE "lo_mas_importante" (en cualquier tipo de material) con 4 a 8 frases cortas y claras con lo esencial del tema, adaptadas a la edad.',
     'Formato de la respuesta: rellena el JSON del esquema. Rellena solo los campos que correspondan al tipo pedido y deja el resto como lista vacía o texto vacío.',
     'Reglas de las preguntas:',
     '- opcion_multiple: 3 o 4 opciones en "opciones"; "respuesta_correcta" es el texto exacto de la opción correcta.',
@@ -188,6 +197,7 @@ async function generarMaterial({ apiKey, perfil, tipo, bloques, opciones = {} })
 }
 
 function limpiar(d) {
+  d.lo_mas_importante = (d.lo_mas_importante || []).filter((x) => x && String(x).trim());
   d.secciones = d.secciones || [];
   d.esquema = d.esquema || [];
   d.vocabulario = d.vocabulario || [];

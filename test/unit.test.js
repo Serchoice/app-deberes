@@ -127,3 +127,83 @@ test('modo sin IA con juegos y explicación infantil', () => {
   assert.ok(solo.preguntas.every((q) => ['unir', 'sopa_letras', 'completar_palabra', 'ordenar_frase'].includes(q.tipo)));
   assert.equal(simplificar('La materia se denomina sólida.'), 'La materia se llama sólida.');
 });
+
+// ---------- Lo más importante (lo que el libro destaca) ----------
+test('destacados en el texto: avisos, ejemplos, viñetas, ejercicios y repeticiones', () => {
+  const D = require('../src/destacados');
+  const t = ['RECUERDA', 'Los mamíferos tienen pelo y maman de pequeños.', 'Ejemplo: el perro y la ballena son mamíferos.',
+    '• Las aves tienen plumas.', '1. Calcula 3 x 4.', '2. Calcula 5 x 6.', 'La energía solar es limpia. La energía solar no se agota. Usamos la energía solar.'].join('\n');
+  const d = D.destacadosDeTexto(t);
+  const de = (m) => d.filter((x) => x.motivos.includes(m)).map((x) => x.texto);
+  assert.deepEqual(de('aviso'), ['Los mamíferos tienen pelo y maman de pequeños.']);
+  assert.ok(de('ejemplo')[0].startsWith('el perro y la ballena'));
+  assert.deepEqual(de('vineta'), ['Las aves tienen plumas.']);
+  assert.match(de('ejercicio')[0], /Calcula 3 x 4 \(aparece 2 veces\)/);
+  assert.ok(de('repetido').includes('energía solar'));
+  // Los avisos van antes que lo demás.
+  assert.ok(d[0].motivos.includes('aviso'));
+});
+
+test('destacados en Word: negrita, color, resaltado, recuadro y viñetas', async () => {
+  const { Document, Packer, Paragraph, TextRun, Table, TableRow, TableCell, HeadingLevel } = require('docx');
+  const doc = new Document({ sections: [{ children: [
+    new Paragraph({ heading: HeadingLevel.HEADING_1, children: [new TextRun({ text: 'Los animales', bold: true })] }),
+    new Paragraph({ children: [new TextRun('Los animales vertebrados tienen '), new TextRun({ text: 'esqueleto interno', bold: true }), new TextRun('.')] }),
+    new Paragraph({ children: [new TextRun({ text: 'Los invertebrados no tienen huesos.', color: 'D62828' })] }),
+    new Paragraph({ children: [new TextRun({ text: 'Los peces respiran por branquias.', highlight: 'yellow' })] }),
+    new Table({ rows: [new TableRow({ children: [new TableCell({ children: [new Paragraph('Recuerda: los anfibios viven en el agua y en la tierra.')] })] })] }),
+    new Paragraph({ text: 'Los reptiles tienen escamas.', bullet: { level: 0 } }),
+  ] }] });
+  const buf = await Packer.toBuffer(doc);
+  const d = await require('../src/destacados').destacadosDOCX(buf);
+  const motivo = (txt) => (d.find((x) => x.texto === txt) || {}).motivos || [];
+  assert.ok(motivo('esqueleto interno').includes('negrita'));
+  assert.ok(motivo('Los invertebrados no tienen huesos.').includes('color'));
+  assert.ok(motivo('Los peces respiran por branquias.').includes('resaltado'));
+  assert.ok(motivo('Recuerda: los anfibios viven en el agua y en la tierra.').includes('recuadro'));
+  assert.ok(motivo('Los reptiles tienen escamas.').includes('vineta'));
+  assert.ok(!d.some((x) => x.texto === 'Los animales'), 'los títulos no cuentan');
+});
+
+test('destacados en PDF: color, fondo, recuadro, negrita y viñetas', async () => {
+  const leer = require('../src/leer');
+  leer.configurar({ cache: fs.mkdtempSync(path.join(os.tmpdir(), 'cache-')) });
+  const { destacados } = await leer.leerFuente({ tipo: 'archivo', ruta: path.join(__dirname, 'destacados.pdf'), nombre: 'p.pdf' });
+  const motivo = (inicio) => (destacados.find((x) => x.texto.startsWith(inicio)) || {}).motivos || [];
+  assert.ok(motivo('La fotosíntesis es').includes('color'));
+  assert.ok(motivo('Las flores son los órganos').includes('resaltado'));
+  assert.ok(motivo('Recuerda: las plantas').includes('recuadro'));
+  assert.ok(motivo('Recuerda: las plantas').includes('aviso'));
+  assert.ok(motivo('clorofila').includes('negrita'));
+  assert.ok(motivo('Las plantas sin flores').includes('vineta'));
+  assert.ok(!destacados.some((x) => x.texto === 'Las plantas'), 'el título no cuenta');
+});
+
+test('sin IA: lo destacado va primero en el resumen, en «Lo más importante» y en las preguntas', () => {
+  const { generarLocal } = require('../src/local');
+  const texto = fs.readFileSync(path.join(__dirname, 'texto-ejemplo.txt'), 'utf8');
+  const frasesTexto = texto.split(/(?<=[.!?])\s+/).filter((f) => f.split(/\s+/).length >= 6);
+  const elegida = frasesTexto[frasesTexto.length - 2].trim();
+  const destacados = [{ texto: elegida, motivos: ['recuadro'] }];
+  const sin = generarLocal({ textos: [{ nombre: 'e', texto }], tipo: 'resumen', perfil: { edad: 10 }, opciones: { semilla: 2 } });
+  const con = generarLocal({ textos: [{ nombre: 'e', texto, destacados }], tipo: 'resumen', perfil: { edad: 10 }, opciones: { semilla: 2 } });
+  assert.ok(con.lo_mas_importante.length >= 4 && sin.lo_mas_importante.length >= 4);
+  assert.equal(con.lo_mas_importante.some((x) => x.startsWith(elegida.slice(0, 40))), true);
+  assert.ok(con.secciones.some((s) => s.texto.includes(elegida.slice(0, 40))));
+  const ex = generarLocal({ textos: [{ nombre: 'e', texto, destacados }], tipo: 'examen', perfil: { edad: 10 }, opciones: { numPreguntas: 6, semilla: 2 } });
+  const clave = elegida.split(/\s+/).slice(-4).join(' ').replace(/[.!?]$/, '');
+  assert.ok(JSON.stringify(ex.preguntas.slice(0, 2)).includes(clave.split(' ').slice(-1)[0].replace(/[.!?]$/, '')), 'la primera pregunta es sobre lo destacado');
+});
+
+test('con IA: se pide «lo más importante» y se pinta el recuadro', () => {
+  const { systemPrompt } = require('../src/ai');
+  assert.ok(ESQUEMA.properties.lo_mas_importante && ESQUEMA.required.includes('lo_mas_importante'));
+  assert.match(systemPrompt({ nombre: 'D', edad: 10, curso: '5º' }), /recuadros/);
+  const D = require('../src/destacados');
+  assert.match(D.textoParaIA('tema.pdf', [{ texto: 'Las aves tienen plumas.', motivos: ['color', 'recuadro'] }]), /Las aves tienen plumas\. \[en color, en un recuadro\]/);
+  const mat = { tipo: 'resumen', datos: { titulo: 't', lo_mas_importante: ['Uno', 'Dos'], secciones: [] } };
+  assert.match(Render.materialHTML(mat), /class="importante"[\s\S]*Uno/);
+  const exam = { tipo: 'examen', datos: { titulo: 't', lo_mas_importante: ['Uno'], preguntas: [] } };
+  assert.doesNotMatch(Render.materialHTML(exam), /class="importante"/, 'en el examen no se chiva');
+  assert.match(Render.materialHTML(exam, { conSoluciones: true }), /class="importante"/);
+});

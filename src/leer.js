@@ -5,23 +5,30 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { tipoDeArchivo } = require('./extract');
+const D = require('./destacados');
 
 let dirCache = path.join(os.tmpdir(), 'estudia-cache');
-function configurar({ cache }) { if (cache) dirCache = cache; }
+// decodificar(buf) → { ancho, alto, datos, orden } : lo pone main.js con las
+// herramientas de imagen de Electron, para ver los colores de las fotos.
+let decodificar = null;
+function configurar({ cache, decodificarImagen }) { if (cache) dirCache = cache; if (decodificarImagen) decodificar = decodificarImagen; }
 
 function hash(buf) { return crypto.createHash('sha1').update(buf).digest('hex'); }
 
+const VERSION_CACHE = 'v2';
 function cacheGet(clave) {
-  try { return fs.readFileSync(path.join(dirCache, clave + '.txt'), 'utf8'); } catch (_) { return null; }
+  try { return JSON.parse(fs.readFileSync(path.join(dirCache, `${clave}.${VERSION_CACHE}.json`), 'utf8')); } catch (_) { return null; }
 }
-function cacheSet(clave, texto) {
-  try { fs.mkdirSync(dirCache, { recursive: true }); fs.writeFileSync(path.join(dirCache, clave + '.txt'), texto, 'utf8'); } catch (_) {}
+function cacheSet(clave, valor) {
+  try { fs.mkdirSync(dirCache, { recursive: true }); fs.writeFileSync(path.join(dirCache, `${clave}.${VERSION_CACHE}.json`), JSON.stringify(valor), 'utf8'); } catch (_) {}
 }
 
 // ---- PDF ----
-async function textoPDF(buf) {
+async function textoPDF(buf) { return (await leerPDF(buf, false)).texto; }
+
+async function leerPDF(buf, conDestacados = true) {
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
-  const tarea = pdfjs.getDocument({ data: new Uint8Array(buf), isEvalSupported: false, useSystemFonts: true, verbosity: 0 });
+  const tarea = pdfjs.getDocument({ data: new Uint8Array(buf), isEvalSupported: false, useSystemFonts: true, verbosity: 0, fontExtraProperties: true });
   const doc = await tarea.promise;
   const paginas = [];
   for (let i = 1; i <= doc.numPages; i++) {
@@ -35,8 +42,10 @@ async function textoPDF(buf) {
     if (linea) lineas.push(linea);
     paginas.push(lineas.join('\n'));
   }
+  let destacados = [];
+  if (conDestacados) { try { destacados = await D.destacadosPDF(doc, pdfjs.OPS); } catch (_) { /* sin destacados */ } }
   await tarea.destroy();
-  return paginas.join('\n\n');
+  return { texto: paginas.join('\n\n'), destacados };
 }
 
 // ---- OCR (fotos y capturas) ----
@@ -65,10 +74,24 @@ function workerOCR() {
   return workerPromesa;
 }
 
-async function textoImagen(buf) {
+async function textoImagen(buf) { return (await leerImagen(buf)).texto; }
+
+// OCR con la posición de cada palabra, para mirar de qué color es (texto en
+// color, fondos resaltados o recuadros de color).
+async function leerImagen(buf) {
   const w = await workerOCR();
-  const { data } = await w.recognize(buf);
-  return (data.text || '').trim();
+  const { data } = await w.recognize(buf, {}, { text: true, blocks: !!decodificar });
+  const texto = (data.text || '').trim();
+  let destacados = [];
+  if (decodificar && data.blocks) {
+    try {
+      const bm = decodificar(buf);
+      const lineas = data.blocks.flatMap((b) => (b.paragraphs || []).flatMap((p) => p.lines || []))
+        .map((ln) => ({ palabras: (ln.words || []).filter((x) => x.confidence > 40).map((x) => ({ text: x.text, bbox: x.bbox })) }));
+      if (bm && bm.ancho) destacados = D.destacadosImagen(bm, lineas);
+    } catch (_) { /* sin colores */ }
+  }
+  return { texto, destacados };
 }
 
 async function cerrarOCR() {
@@ -76,33 +99,47 @@ async function cerrarOCR() {
 }
 
 // fuente: { tipo: 'archivo', ruta } | { tipo: 'captura', png } | { tipo: 'texto', texto }
-async function textoDeFuente(fuente) {
-  if (fuente.tipo === 'texto') return fuente.texto || '';
+async function textoDeFuente(fuente) { return (await leerFuente(fuente)).texto; }
+
+// Lee una fuente y localiza lo más importante: { texto, destacados }.
+// Con ocr:false las fotos no se leen (la IA ya las ve) y solo se usan los
+// destacados que vinieran con ellas (p. ej. de la página del Aula Virtual).
+async function leerFuente(fuente, { ocr = true } = {}) {
+  const deFuente = fuente.destacados || [];
+  if (fuente.tipo === 'texto') {
+    const texto = fuente.texto || '';
+    return { texto, destacados: D.unir(deFuente, D.destacadosDeTexto(texto)) };
+  }
   let buf; let tipo;
   if (fuente.tipo === 'captura') { buf = Buffer.from(fuente.png, 'base64'); tipo = 'imagen'; } else {
     buf = fs.readFileSync(fuente.ruta); tipo = tipoDeArchivo(fuente.ruta);
   }
+  if (tipo === 'imagen' && !ocr) return { texto: '', destacados: D.unir(deFuente) };
   const clave = hash(buf);
-  const enCache = cacheGet(clave);
-  if (enCache !== null) return enCache;
-  let texto = '';
+  let r = cacheGet(clave);
+  if (!r) { r = await leerBuffer(buf, tipo, fuente); cacheSet(clave, r); }
+  return { texto: r.texto, destacados: D.unir(deFuente, r.destacados, D.destacadosDeTexto(r.texto)) };
+}
+
+async function leerBuffer(buf, tipo, fuente) {
+  let texto = ''; let destacados = [];
   if (tipo === 'pdf') {
-    texto = await textoPDF(buf);
+    ({ texto, destacados } = await leerPDF(buf));
     if (texto.replace(/\s/g, '').length < 40) {
       throw new Error(`"${fuente.nombre}" es un PDF escaneado (solo imágenes). Sin IA no puedo leerlo: sácale fotos a las páginas o usa el modo Con IA.`);
     }
   } else if (tipo === 'docx') {
     const mammoth = require('mammoth');
     texto = (await mammoth.extractRawText({ buffer: buf })).value;
+    try { destacados = await D.destacadosDOCX(buf); } catch (_) { /* sin destacados */ }
   } else if (tipo === 'txt') {
     texto = buf.toString('utf8');
   } else if (tipo === 'imagen') {
-    texto = await textoImagen(buf);
+    ({ texto, destacados } = await leerImagen(buf));
   } else if (tipo === 'doc') {
     throw new Error(`"${fuente.nombre}" es un Word antiguo (.doc). Guárdalo como .docx o PDF.`);
   }
-  cacheSet(clave, texto);
-  return texto;
+  return { texto, destacados };
 }
 
-module.exports = { textoDeFuente, textoPDF, textoImagen, cerrarOCR, configurar };
+module.exports = { textoDeFuente, leerFuente, textoPDF, leerPDF, textoImagen, leerImagen, cerrarOCR, configurar };

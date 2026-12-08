@@ -10,7 +10,7 @@ module.exports = function arrancar(onBody) {
       const ultimo = b.messages[0].content.slice(-1)[0].text;
       const n = Number((ultimo.match(/EXACTAMENTE (\d+)/) || [])[1] || 3);
       const datos = {
-        titulo: 'Examen simulado', materia: 'Matemáticas', nivel: '5º', introduccion: '', secciones: [], esquema: [], vocabulario: [], consejo_final: '',
+        titulo: 'Examen simulado', materia: 'Matemáticas', nivel: '5º', introduccion: '', lo_mas_importante: ['Idea clave simulada'], secciones: [], esquema: [], vocabulario: [], consejo_final: '',
         preguntas: Array.from({ length: n }, (_, i) => ({ tipo: 'opcion_multiple', enunciado: `Pregunta ${i + 1}`, opciones: ['a', 'b'], respuesta_correcta: 'a', respuestas_aceptadas: [], pista: '', explicacion: 'Porque sí' })),
       };
       const ev = (type, data) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);

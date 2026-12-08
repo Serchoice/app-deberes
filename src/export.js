@@ -4,7 +4,7 @@ const os = require('os');
 const path = require('path');
 const {
   Document, Packer, Paragraph, TextRun, HeadingLevel, AlignmentType, Footer, PageBreak,
-  Table, TableRow, TableCell, WidthType, BorderStyle,
+  Table, TableRow, TableCell, WidthType, BorderStyle, ShadingType,
 } = require('docx');
 const Render = require('../renderer/render.js');
 
@@ -51,6 +51,20 @@ function construirDocx(mat, opciones = {}) {
   if (opciones.alumno) hijos.push(p(`Alumno/a: ${opciones.alumno}${d.nivel ? '   ·   ' + d.nivel : ''}`, { size: 20 }));
   if (mat.tipo === 'examen') hijos.push(p('Fecha: ______________      Nota: ________', { size: 20 }));
   hijos.push(...parrafos(d.introduccion));
+  const conPreguntas = mat.tipo === 'examen' || mat.tipo === 'ejercicios';
+  if ((d.lo_mas_importante || []).length && (!conPreguntas || opciones.conSoluciones)) {
+    // Recuadro naranja (tabla de una celda) con lo esencial del tema.
+    const borde = { style: BorderStyle.SINGLE, size: 18, color: NARANJA };
+    hijos.push(new Table({
+      width: { size: 100, type: WidthType.PERCENTAGE },
+      rows: [new TableRow({ children: [new TableCell({
+        borders: { top: borde, bottom: borde, left: borde, right: borde },
+        shading: color ? { fill: 'FFF6E8', type: ShadingType.CLEAR, color: 'auto' } : undefined,
+        margins: { top: 100, bottom: 100, left: 160, right: 160 },
+        children: [p('★ Lo más importante', { bold: true, color: NARANJA, size: 26 }), ...d.lo_mas_importante.map((x) => bullet(x, 0, { bold: true }))],
+      })] })],
+    }), new Paragraph({ text: '' }));
+  }
 
   for (const s of d.secciones || []) {
     hijos.push(h(s.titulo), ...parrafos(s.texto));

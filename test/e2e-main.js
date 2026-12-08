@@ -64,6 +64,12 @@ app.whenReady().then(async () => {
     await js(`document.querySelector('.tipo[data-tipo=resumen]').click()`); await wait(1500);
     console.log('SIN IA RESUMEN:', await js(`(document.getElementById('genError').innerText || 'OK') + ' | ' + document.getElementById('ultimoCoste').innerText + ' | secciones: ' + document.querySelectorAll('#contenido .seccion').length`));
     await shot('8-sin-ia-resumen');
+    // Lo más importante: un PDF con partes en color, resaltadas, en recuadro y en viñetas
+    await js(`S.fuentes = [{ tipo: 'archivo', ruta: ${JSON.stringify(path.join(__dirname, 'destacados.pdf'))}, nombre: 'plantas.pdf' }]; pintarFuentes();`);
+    await js(`document.querySelector('.tipo[data-tipo=resumen]').click()`); await wait(1500);
+    console.log('LO MÁS IMPORTANTE:', await js(`(document.getElementById('genError').innerText || 'OK') + ' | ' + [...document.querySelectorAll('#contenido .importante li')].map((x) => x.innerText).join(' / ')`));
+    await shot('8b-lo-mas-importante');
+    await js(`S.fuentes = [{ tipo: 'archivo', ruta: ${JSON.stringify(path.join(__dirname, 'texto-ejemplo.txt'))}, nombre: 'energia.txt' }]; pintarFuentes();`);
     await js(`document.getElementById('numPreg').value='15'; document.getElementById('numPreg').onchange(); document.querySelector('.tipo[data-tipo=examen]').click()`); await wait(1500);
     console.log('SIN IA EXAMEN:', await js(`(document.getElementById('genError').innerText || 'OK') + ' | preguntas: ' + document.querySelectorAll('#contenido .pregunta').length`));
     // Examen online sin IA desde ese material
@@ -128,7 +134,7 @@ app.whenReady().then(async () => {
     await shot('3c-config');
     await js(`document.getElementById('mSi').click()`); await wait(2500);
     const n = await js(`document.querySelector('#quizCaja .num').innerText`);
-    console.log('EXAMEN IA:', n, '| petición pide 15:', /EXACTAMENTE 15/.test(JSON.stringify(ultimaPeticion)), '| difícil:', /DIFÍCIL/.test(JSON.stringify(ultimaPeticion)));
+    console.log('EXAMEN IA:', n, '| petición pide 15:', /EXACTAMENTE 15/.test(JSON.stringify(ultimaPeticion)), '| difícil:', /DIFÍCIL/.test(JSON.stringify(ultimaPeticion)), '| pide lo más importante:', /lo_mas_importante/.test(JSON.stringify(ultimaPeticion.system)), '| destacados enviados:', /Partes destacadas/.test(JSON.stringify(ultimaPeticion)));
     console.log('SALDO:', await js(`document.getElementById('saldoTag').innerText`));
     await js(`document.getElementById('btnSalirQuiz').click()`); await wait(300);
     await js(`document.querySelector('#listaMateriales li[data-id]:last-child').click()`); await wait(300);

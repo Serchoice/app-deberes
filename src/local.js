@@ -110,10 +110,16 @@ function puntuar(f, fr, posicion) {
 const DETERMINANTES = new Set(['el', 'la', 'los', 'las', 'un', 'una', 'unos', 'unas', 'del', 'al', 'su', 'sus', 'este', 'esta', 'estos', 'estas', 'the', 'a', 'an', 'my', 'your']);
 
 function terminosClave(todas, fr, max = 40) {
-  const formas = new Map(); const sustantivos = new Set();
+  const formas = new Map(); const sustantivos = new Set(); const generos = new Map();
   for (const f of todas) {
     const ws = palabras(f);
-    ws.forEach((w, i) => { if (i > 0 && DETERMINANTES.has(norm(ws[i - 1]))) sustantivos.add(norm(w)); });
+    ws.forEach((w, i) => {
+      if (i > 0 && DETERMINANTES.has(norm(ws[i - 1]))) {
+        sustantivos.add(norm(w));
+        const d = norm(ws[i - 1]);
+        if (/^(la|las|una|unas)$/.test(d)) generos.set(norm(w), 'f'); else if (/^(el|los|un|unos|del|al)$/.test(d)) generos.set(norm(w), 'm');
+      }
+    });
     for (const w of ws) {
       const n = norm(w);
       if (!fr.has(n)) continue;
@@ -125,7 +131,7 @@ function terminosClave(todas, fr, max = 40) {
     .map(([n, c]) => {
       const variantes = [...formas.get(n).entries()].sort((a, b) => b[1] - a[1]);
       const minus = variantes.find(([w]) => w === w.toLowerCase());
-      return { norma: n, forma: (minus || variantes[0])[0], veces: c, sustantivo: sustantivos.has(n) };
+      return { norma: n, forma: (minus || variantes[0])[0], veces: c, sustantivo: sustantivos.has(n), genero: generos.get(n) || null };
     });
 }
 
@@ -154,16 +160,85 @@ function acortar(f, max = 130) {
   return (i > 50 ? corte.slice(0, i) : corte.slice(0, corte.lastIndexOf(' '))) + '…';
 }
 
-function analizar(texto) {
+// ---------------- Lo destacado (color, recuadros, «Recuerda»…) ----------------
+const PESO_DEST = { aviso: 1, recuadro: 0.9, resaltado: 0.9, color: 0.8, negrita: 0.5, ejemplo: 0.5, vineta: 0.4, repetido: 0.3, ejercicio: 0 };
+const AVISO = /^(recuerda|importante|muy importante|f[ií]jate|atenci[oó]n|ten en cuenta|ojo|no olvides|aprende|para recordar|remember|important|note)\s*[:!.,]\s*/i;
+const contenido = (t) => palabras(t).map(norm).filter((w) => w.length >= 3 && !STOP.has(w));
+
+function prepararDestacados(destacados) {
+  const frasesD = []; const terminos = new Set();
+  for (const d of destacados || []) {
+    const motivos = d.motivos || [d.motivo];
+    if (motivos.length === 1 && motivos[0] === 'ejercicio') continue;
+    const ws = contenido(d.texto);
+    if (!ws.length) continue;
+    const peso = Math.min(1.6, motivos.reduce((a, m) => a + (PESO_DEST[m] || 0.3), 0));
+    if (palabras(d.texto).length <= 3) ws.filter((w) => w.length >= 4).forEach((w) => terminos.add(w));
+    else frasesD.push({ ws: new Set(ws), peso, d });
+  }
+  return { frasesD, terminos };
+}
+
+// ¿Cuánto coincide una frase del texto con una parte destacada? (0 a 1)
+function coincidencia(wsFrase, wsDest) {
+  if (!wsFrase.length || !wsDest.size) return 0;
+  const comunes = wsFrase.filter((w) => wsDest.has(w)).length;
+  return Math.max(comunes / wsFrase.length, comunes / wsDest.size * (wsDest.size <= wsFrase.length ? 1 : 0.8));
+}
+
+function analizar(texto, destacados = []) {
   const secs = secciones(texto);
   const todas = secs.flatMap((s) => s.parrafos.flatMap(frases));
+  const { frasesD, terminos: claves } = prepararDestacados(destacados);
   const fr = frecuencias(todas);
+  // Las palabras destacadas (negrita, color…) cuentan como más importantes.
+  for (const w of claves) if (fr.has(w)) fr.set(w, fr.get(w) + 3);
   const terminos = terminosClave(todas, fr);
   const puntuadas = [];
-  secs.forEach((s, si) => s.parrafos.forEach((p) => frases(p).forEach((f, fi) => {
-    puntuadas.push({ f, si, score: puntuar(f, fr, fi), orden: puntuadas.length });
+  secs.forEach((s, si) => s.parrafos.forEach((p) => frases(p).forEach((f0, fi) => {
+    // «Recuerda: X» → «X» (el aviso ya hace que la frase cuente más).
+    const aviso = AVISO.test(f0) && f0.replace(AVISO, '').split(/\s+/).length >= 4;
+    const f = aviso ? capital(f0.replace(AVISO, '')) : f0;
+    let score = puntuar(f, fr, fi) * (aviso ? 1.8 : 1);
+    const ws = contenido(f);
+    // Frase destacada por el libro: vale mucho más.
+    let mejor = 0; let peso = 0;
+    for (const fd of frasesD) { const c = coincidencia(ws, fd.ws); if (c > mejor) { mejor = c; peso = fd.peso; } }
+    const destacada = mejor >= 0.6 || aviso;
+    if (destacada) score *= 1.6 + peso;
+    const nClaves = ws.filter((w) => claves.has(w)).length;
+    if (nClaves) score *= Math.min(1.6, 1 + nClaves * 0.2);
+    puntuadas.push({ f, si, score, orden: puntuadas.length, destacada });
   })));
-  return { secs, todas, fr, terminos, puntuadas, defs: definiciones(todas) };
+  return { secs, todas, fr, terminos, puntuadas, defs: definiciones(todas), claves, frasesD, destacados: destacados || [] };
+}
+
+// Lista «Lo más importante»: lo que el libro destaca (o, si no hay nada
+// destacado, las frases con más peso del texto).
+function loMasImportante(A, { infantil = false, max = 7 } = {}) {
+  const out = []; const vistas = new Set();
+  const add = (t) => {
+    const k = norm(t).replace(/[^a-z0-9ñ ]/g, '').trim();
+    if (!k || vistas.has(k) || out.length >= max) return;
+    vistas.add(k); out.push(infantil ? simplificar(t) : t);
+  };
+  const destacadas = A.puntuadas.filter((p) => p.destacada).sort((a, b) => b.score - a.score);
+  destacadas.slice(0, max - 1).sort((a, b) => a.orden - b.orden).forEach((p) => add(acortar(p.f, 170)));
+  // Partes destacadas que no están como frase en el texto (p. ej. de un recuadro).
+  for (const fd of A.frasesD.slice().sort((a, b) => b.peso - a.peso)) {
+    if (out.length >= max - 1) break;
+    const n = palabras(fd.d.texto).length;
+    if (n < 4 || n > 40) continue;
+    if (A.puntuadas.some((p) => p.destacada && coincidencia(contenido(p.f), fd.ws) >= 0.6)) continue;
+    add(acortar(fd.d.texto.replace(/\s*[.;:]?$/, '.'), 170));
+  }
+  const ejercicio = A.destacados.find((d) => (d.motivos || []).includes('ejercicio'));
+  if (ejercicio) add(`Practica bien este tipo de ejercicio, que se repite mucho: «${ejercicio.texto}».`);
+  if (out.length < 4) {
+    A.puntuadas.slice().sort((a, b) => b.score - a.score).slice(0, 8).sort((a, b) => a.orden - b.orden)
+      .forEach((p) => { if (out.length < 5) add(acortar(p.f, 170)); });
+  }
+  return out;
 }
 
 // ---------------- Lenguaje fácil (modo infantil) ----------------
@@ -207,9 +282,11 @@ function resumir(A, perfil, infantil) {
   }
   return grupos.map((g, gi) => {
     const cand = g.rango ? A.puntuadas.slice(g.rango[0], g.rango[1]) : A.puntuadas.filter((p) => g.idx.includes(p.si));
-    const n = cand.length <= 2 ? cand.length : Math.max(2, Math.min(maxPorSec, Math.ceil(cand.length * (infantil ? 0.7 : 0.5))));
+    let n = cand.length <= 2 ? cand.length : Math.max(2, Math.min(maxPorSec, Math.ceil(cand.length * (infantil ? 0.7 : 0.5))));
+    // Lo que el libro destaca entra siempre (con un tope para no copiar el tema entero).
+    n = Math.max(n, Math.min(cand.filter((p) => p.destacada).length, maxPorSec + 2));
     const elegidas = cand.slice().sort((a, b) => b.score - a.score).slice(0, n).sort((a, b) => a.orden - b.orden);
-    const clave = elegidas.slice().sort((a, b) => b.score - a.score).slice(0, 2).map((p) => acortar(p.f, 110));
+    const clave = elegidas.slice().sort((a, b) => (b.destacada - a.destacada) || (b.score - a.score)).slice(0, 2).map((p) => acortar(p.f, 110));
     let titulo = g.titulo;
     if (!titulo) {
       const ws = cand.flatMap((p) => palabras(p.f).map(norm)).filter((w) => A.fr.has(w));
@@ -269,15 +346,25 @@ function distractoresNumero(n, r) {
   return [...set];
 }
 
-function distractoresTermino(t, A, r, dificultad) {
+// Género de cada sustantivo según el artículo con el que aparece en el texto.
+const FEM = new Set(['la', 'las', 'una', 'unas']); const MASC = new Set(['el', 'los', 'un', 'unos', 'del', 'al']);
+function articuloAntes(f, palabra) {
+  const ws = palabras(f); const i = ws.findIndex((w) => w === palabra);
+  return i > 0 ? norm(ws[i - 1]) : '';
+}
+
+function distractoresTermino(t, A, r, dificultad, articulo = '') {
   const plural = /s$/i.test(t);
   let pool = A.terminos.filter((x) => x.sustantivo && x.norma !== norm(t) && !norm(t).includes(x.norma) && !x.norma.includes(norm(t)));
   const mismoNumero = pool.filter((x) => /s$/.test(x.norma) === plural);
   if (mismoNumero.length >= 3) pool = mismoNumero;
   // En difícil se eligen palabras de longitud parecida (más confusas).
-  const orden = dificultad === 'dificil'
+  let orden = dificultad === 'dificil'
     ? pool.slice().sort((a, b) => Math.abs(a.forma.length - t.length) - Math.abs(b.forma.length - t.length))
     : barajar(pool, r);
+  // Primero las que concuerdan con el artículo («las ____» → femenina), para no dar pistas.
+  const g = FEM.has(articulo) ? 'f' : MASC.has(articulo) ? 'm' : null;
+  if (g) orden = [...orden.filter((x) => x.genero === g), ...orden.filter((x) => !x.genero), ...orden.filter((x) => x.genero && x.genero !== g)];
   const mayus = /^[A-ZÁÉÍÓÚÑ]/.test(t);
   return orden.slice(0, 3).map((x) => (mayus ? x.forma.charAt(0).toUpperCase() + x.forma.slice(1) : x.forma));
 }
@@ -286,7 +373,7 @@ const CONTRARIOS = [
   ['no renovables', 'renovables'], ['no se agotan', 'se agotan'], ['más', 'menos'], ['mayor', 'menor'], ['mayores', 'menores'],
   ['aumentan', 'disminuyen'], ['aumenta', 'disminuye'], ['siempre', 'nunca'], ['antes', 'después'], ['norte', 'sur'], ['este', 'oeste'],
   ['grande', 'pequeño'], ['grandes', 'pequeños'], ['caliente', 'frío'], ['positivo', 'negativo'], ['vertebrados', 'invertebrados'],
-  ['animales', 'plantas'], ['sólido', 'líquido'], ['primero', 'último'], ['puede', 'no puede'], ['pueden', 'no pueden'],
+  ['los animales', 'las plantas'], ['unos animales', 'unas plantas'], ['sólido', 'líquido'], ['primero', 'último'], ['puede', 'no puede'], ['pueden', 'no pueden'],
 ];
 
 // Crea una versión FALSA de una frase cambiando un dato. Si no se puede hacer
@@ -309,7 +396,7 @@ function falsear(f, A, r) {
     for (const [x, y] of [[a, b], [b, a]]) {
       const re = new RegExp(`(^|[^\\wáéíóúñ])${x}(?=[^\\wáéíóúñ]|$)`, 'i');
       if (re.test(f) && !(x === 'renovables' && /no renovables/i.test(f)) && !(x === 'se agotan' && /no se agotan/i.test(f))) {
-        return f.replace(re, `$1${y}`);
+        return capital(f.replace(re, `$1${y}`));
       }
     }
   }
@@ -319,7 +406,7 @@ function falsear(f, A, r) {
   if (clave.length) {
     const t = clave[Math.floor(r() * clave.length)];
     const real = ws.find((w) => norm(w) === t.norma);
-    const otro = distractoresTermino(real, A, r, 'normal')[0];
+    const otro = distractoresTermino(real, A, r, 'normal', articuloAntes(f, real))[0];
     const h = huecoEn(f, real);
     if (otro && h) return h.texto.replace('____', otro);
   }
@@ -371,7 +458,13 @@ function generarPreguntas(A, { numPreguntas = 10, dificultad = 'normal', tiposPr
   // Fácil: las frases más importantes. Difícil: también detalles.
   cand.sort((a, b) => b.score - a.score);
   if (dificultad === 'facil') cand = cand.slice(0, Math.max(numPreguntas * 2, 8));
-  cand = barajar(cand, r);
+  // Lo que el libro destaca va primero (en difícil se mezcla con los detalles).
+  const dest = barajar(cand.filter((p) => p.destacada), r);
+  const resto = barajar(cand.filter((p) => !p.destacada), r);
+  if (dificultad === 'dificil') {
+    cand = [];
+    for (let i = 0; i < Math.max(dest.length, resto.length); i++) { if (dest[i]) cand.push(dest[i]); if (resto[i]) cand.push(resto[i]); }
+  } else cand = [...dest, ...resto];
 
   let tipos;
   if (tiposPregunta === 'test') tipos = ['opcion_multiple', 'verdadero_falso'];
@@ -386,14 +479,23 @@ function generarPreguntas(A, { numPreguntas = 10, dificultad = 'normal', tiposPr
     const ws = palabras(p.f);
     const nums = numerosEn(p.f);
     // Se prefieren sustantivos, y que la misma respuesta no se repita mucho.
+    const claves = A.claves || new Set();
     const terms = A.terminos.filter((t) => t.sustantivo && ws.some((w) => norm(w) === t.norma))
-      .sort((a, b) => (respuestas.get(a.norma) || 0) - (respuestas.get(b.norma) || 0) || (dificultad === 'dificil' ? a.veces - b.veces : b.veces - a.veces));
+      .sort((a, b) => (respuestas.get(a.norma) || 0) - (respuestas.get(b.norma) || 0) || (claves.has(b.norma) - claves.has(a.norma))
+        || (dificultad === 'dificil' ? a.veces - b.veces : b.veces - a.veces));
     const lista = terms.filter((t) => (respuestas.get(t.norma) || 0) < 2);
     if (nums.length && (r() < 0.4 || !lista.length)) return { real: nums[0], texto: p.f.replace(nums[0], '____'), numero: true };
     for (const t of lista) {
       const real = ws.find((w) => norm(w) === t.norma);
       const h = huecoEn(p.f, real);
       if (h) { respuestas.set(t.norma, (respuestas.get(t.norma) || 0) + 1); return h; }
+    }
+    // Frase destacada sin términos frecuentes: se oculta un sustantivo (palabra tras un artículo).
+    if (p.destacada) {
+      const cands = ws.filter((w, i) => i > 0 && DETERMINANTES.has(norm(ws[i - 1])) && w.length >= 4 && !STOP.has(norm(w)) && !respuestas.has(norm(w)));
+      const real = cands.sort((a, b) => b.length - a.length)[0];
+      const h = real && huecoEn(p.f, real);
+      if (h) { respuestas.set(norm(real), 1); return h; }
     }
     return null;
   };
@@ -423,7 +525,7 @@ function generarPreguntas(A, { numPreguntas = 10, dificultad = 'normal', tiposPr
     const h = tryHueco(p);
     if (!h) continue;
     if (tipo === 'opcion_multiple') {
-      const dis = h.numero ? distractoresNumero(h.real, r) : distractoresTermino(h.real, A, r, dificultad);
+      const dis = h.numero ? distractoresNumero(h.real, r) : distractoresTermino(h.real, A, r, dificultad, articuloAntes(p.f, h.real));
       if (dis.length < 2) { out.push({ tipo: 'rellenar_hueco', enunciado: `Completa: ${h.texto}`, opciones: [], respuesta_correcta: h.real, respuestas_aceptadas: variantesAceptadas(h.real), pista: pistaDe(h.real), explicacion: `La frase completa es: «${p.f}»` }); continue; }
       out.push({ tipo, enunciado: `¿Qué palabra falta? ${h.texto}`, opciones: barajar([h.real, ...dis], r), respuesta_correcta: h.real,
         respuestas_aceptadas: [], pista: pistaDe(h.real), explicacion: `La frase completa es: «${p.f}»` });
@@ -454,15 +556,16 @@ const CONSEJOS = {
 
 function generarLocal({ textos, tipo, perfil = {}, opciones = {} }) {
   const texto = textos.map((t) => t.texto).join('\n\n');
-  const A = analizar(texto);
+  const A = analizar(texto, textos.flatMap((t) => t.destacados || []));
   if (A.todas.length < 3) throw new Error('No he encontrado suficiente texto en los apuntes. Si son fotos, que se vean nítidas y derechas; o usa el modo Con IA.');
   const titulo = A.secs.primerTitulo ? A.secs.primerTitulo : (textos[0] && textos[0].nombre ? textos[0].nombre.replace(/\.[a-z]+$/i, '') : 'Material de estudio');
   const ingles = /ingl|english/i.test(opciones.materia || '');
   const datos = {
     titulo, materia: opciones.materia || '', nivel: perfil.curso || '',
-    introduccion: '', secciones: [], esquema: [], vocabulario: [], preguntas: [], consejo_final: '',
+    introduccion: '', lo_mas_importante: [], secciones: [], esquema: [], vocabulario: [], preguntas: [], consejo_final: '',
     generadoSinIA: true,
   };
+  datos.lo_mas_importante = loMasImportante(A, { infantil: !!opciones.infantil });
   const semilla = opciones.semilla || (Date.now() & 0xffff);
   const n = Math.max(3, Math.min(30, Number(opciones.numPreguntas) || (tipo === 'examen' ? 10 : 12)));
   if (tipo === 'resumen') {
@@ -483,4 +586,4 @@ function generarLocal({ textos, tipo, perfil = {}, opciones = {} }) {
   return datos;
 }
 
-module.exports = { simplificar, crearJuegos, generarLocal, analizar, secciones, frases, generarPreguntas, resumir, esquematizar, definiciones };
+module.exports = { loMasImportante, simplificar, crearJuegos, generarLocal, analizar, secciones, frases, generarPreguntas, resumir, esquematizar, definiciones };
