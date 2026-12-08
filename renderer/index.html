@@ -42,8 +42,9 @@
   <header class="barra">
     <div class="logo peq">Estud<span>IA</span> <small>· Sello Sergio Moral</small></div>
     <div class="quien"><span id="nombreAlumno"></span> <span id="modoMuestraTag" class="tag" hidden>MODO MUESTRA</span></div>
-    <div><span id="relojDescanso" class="reloj" title="Tiempo hasta el próximo descanso"></span>
-      <button class="btn sec" id="btnCambiarAlumno">👥 Cambiar alumno</button>
+    <div><span id="saldoTag" class="saldo" hidden></span>
+      <span id="relojDescanso" class="reloj" title="Tiempo hasta el próximo descanso"></span>
+      <button class="btn sec" id="btnCambiarAlumno">👥 Alumnos</button>
       <button class="btn sec" data-ajustes>⚙ Ajustes</button>
       <button class="btn sec" data-salir>Salir</button></div>
   </header>
@@ -78,6 +79,8 @@
           <button class="tipo" data-tipo="examen">📝<b>Examen</b></button>
         </div>
         <p class="nota" id="notaMuestra" hidden></p>
+        <p class="aviso-saldo" id="avisoSaldo" hidden></p>
+        <p class="nota" id="ultimoCoste" hidden></p>
         <p class="error" id="genError"></p>
       </div>
       <div class="tarjeta">

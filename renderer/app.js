@@ -10,6 +10,29 @@ const S = {
 
 const msgError = (e) => String((e && e.message) || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
+const dolares = (n) => `${(Number(n) || 0).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $`;
+const costeTxt = (n) => (n > 0 && n < 0.01 ? 'menos de 0,01 $' : dolares(n));
+
+// Saldo estimado de la cuenta de la API (lo anotan los padres en Ajustes).
+function pintarSaldo() {
+  const sa = S.acceso && S.acceso.saldo;
+  const tag = $('saldoTag');
+  const configurado = sa && sa.recargado > 0;
+  tag.hidden = !configurado;
+  $('avisoSaldo').hidden = true;
+  if (!configurado) return;
+  const bajo = sa.restante <= sa.aviso;
+  tag.textContent = `💰 Saldo aprox.: ${dolares(Math.max(0, sa.restante))}`;
+  tag.classList.toggle('bajo', bajo);
+  tag.title = `Estimación: ${dolares(sa.recargado)} anotados − ${dolares(sa.gastado)} gastados. Puede no coincidir al céntimo con la web de Anthropic.`;
+  if (bajo) {
+    $('avisoSaldo').hidden = false;
+    $('avisoSaldo').textContent = sa.restante <= 0
+      ? '⚠️ Según la estimación, el saldo de la IA se ha acabado. Pide a tus padres que lo recarguen.'
+      : `⚠️ Queda poco saldo para la IA (unos ${dolares(sa.restante)}). Avisa a tus padres.`;
+  }
+}
+
 function mostrar(id) {
   document.querySelectorAll('.pantalla').forEach((p) => { p.hidden = p.id !== id; });
 }
@@ -67,11 +90,21 @@ async function pedirClavePadres() {
 async function abrirAjustes(primeraVez) {
   if (!(await pedirClavePadres())) return;
   const aj = await api.ajustes.get();
+  S.acceso = await api.acceso.estado();
+  const sa = S.acceso.saldo;
   const c = modal(`<h2>⚙ Ajustes (zona de padres)</h2>
     ${primeraVez ? '<p><b>Último paso:</b> la app usa la inteligencia artificial Claude para leer los apuntes. Pega aquí tu clave de la API.</p>' : ''}
     <label>Clave de la API de Claude ${aj.apiKey ? `<small>(guardada: ${esc(aj.apiKey)})</small>` : ''}
       <input type="password" id="mApi" placeholder="sk-ant-..."></label>
     <p class="nota">Se consigue en console.anthropic.com → API Keys. Se guarda solo en este ordenador.</p>
+    <hr><h2>💰 Saldo de la IA</h2>
+    <div class="caja-saldo">${sa.recargado > 0
+    ? `Saldo restante aproximado: <span class="grande">${dolares(Math.max(0, sa.restante))}</span><br><small>Gastado hasta ahora: ${dolares(sa.gastado)}</small>`
+    : 'Todavía no has anotado el saldo. Escribe abajo cuánto tienes en la cuenta.'}</div>
+    <p class="nota">Es una <b>estimación</b>: la app calcula lo que cuesta cada resumen o examen con los precios públicos de Claude y lo resta. Anthropic no deja ver el saldo real con la clave de la API; para verlo exacto entra en console.anthropic.com → Billing, y si no coincide, corrígelo aquí.</p>
+    <div class="fila"><label style="flex:1">Saldo que hay ahora ($)<input id="mSaldo" type="text" inputmode="decimal" placeholder="${sa.recargado > 0 ? 'Solo si quieres corregirlo' : 'Ej.: 5'}"></label>
+      <label style="flex:1">He recargado ($)<input id="mRecarga" type="text" inputmode="decimal" placeholder="Ej.: 10"></label>
+      <label style="flex:1">Avisar si quedan menos de ($)<input id="mAviso" type="text" inputmode="decimal" value="${String(sa.aviso).replace('.', ',')}"></label></div>
     <hr><h2>Cambiar la clave del programa</h2>
     <input type="password" id="mAct" placeholder="Clave actual">
     <input type="password" id="mNue" placeholder="Clave nueva">
@@ -83,9 +116,15 @@ async function abrirAjustes(primeraVez) {
     try {
       const k = c.querySelector('#mApi').value.trim();
       if (k) await api.ajustes.setApiKey(k);
+      const vSaldo = c.querySelector('#mSaldo').value.trim();
+      const vRec = c.querySelector('#mRecarga').value.trim();
+      const vAviso = c.querySelector('#mAviso').value.trim();
+      if (vSaldo || vAviso !== String(sa.aviso).replace('.', ',')) await api.ajustes.fijarSaldo(vSaldo || null, vAviso);
+      if (vRec) await api.ajustes.sumarRecarga(vRec);
       const act = c.querySelector('#mAct').value; const nue = c.querySelector('#mNue').value;
       if (act || nue) await api.ajustes.cambiarClave(act, nue);
       S.acceso = await api.acceso.estado();
+      pintarSaldo();
       cerrarModal();
     } catch (e) { c.querySelector('#mErr').textContent = msgError(e); }
   };
@@ -166,6 +205,8 @@ async function entrarPerfil(p) {
   tema(p.tema);
   $('nombreAlumno').textContent = `${p.tema === 'infantil' ? '¡Hola, ' + p.nombre + '! 👋' : p.nombre} · ${p.curso}`;
   actualizarModo();
+  pintarSaldo();
+  $('ultimoCoste').hidden = true;
   pintarFuentes();
   await cargarMateriales();
   verMaterial(null);
@@ -219,11 +260,18 @@ document.querySelectorAll('.tipo').forEach((b) => {
         fuentes: S.fuentes.map(({ miniatura, ...f }) => f),
         opciones: { materia: $('materia').value, indicaciones: $('indicaciones').value.trim() },
       });
-      S.acceso = await api.acceso.estado(); actualizarModo();
+      S.acceso = await api.acceso.estado(); actualizarModo(); pintarSaldo();
+      if (mat.coste != null) {
+        $('ultimoCoste').hidden = false;
+        $('ultimoCoste').textContent = `Esto ha costado aprox. ${costeTxt(mat.coste)}${S.acceso.saldo.recargado > 0 ? `. Quedan unos ${dolares(Math.max(0, S.acceso.saldo.restante))}.` : '.'}`;
+      }
       await cargarMateriales();
       verMaterial(mat);
       Sonidos.campana();
-    } catch (e) { $('genError').textContent = msgError(e); } finally { $('cargando').hidden = true; }
+    } catch (e) {
+      $('genError').textContent = msgError(e);
+      S.acceso = await api.acceso.estado(); pintarSaldo();
+    } finally { $('cargando').hidden = true; }
   };
 });
 
@@ -233,7 +281,7 @@ async function cargarMateriales() {
   $('listaMateriales').innerHTML = S.materiales.length ? S.materiales.map((m) => {
     const ult = (m.resultados || []).slice(-1)[0];
     return `<li data-id="${m.id}" class="${S.material && S.material.id === m.id ? 'activo' : ''}">${ic[m.tipo] || '📄'} ${esc(m.datos.titulo)}
-      <small>${Render.NOMBRES[m.tipo] || ''} · ${esc(m.materia || m.datos.materia || '')} · ${new Date(m.creado).toLocaleDateString('es-ES')}${ult ? ` · última nota ${ult.nota}` : ''}</small></li>`;
+      <small>${Render.NOMBRES[m.tipo] || ''} · ${esc(m.materia || m.datos.materia || '')} · ${new Date(m.creado).toLocaleDateString('es-ES')}${ult ? ` · última nota ${ult.nota}` : ''}${m.coste != null ? ` · ${costeTxt(m.coste)}` : ''}</small></li>`;
   }).join('') : '<li class="nota">Aún no hay materiales.</li>';
   $('listaMateriales').querySelectorAll('li[data-id]').forEach((li) => {
     li.onclick = () => verMaterial(S.materiales.find((m) => m.id === li.dataset.id));

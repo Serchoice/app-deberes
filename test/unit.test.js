@@ -41,3 +41,17 @@ test('exporta Word', async () => {
   await exportarDOCX(fx, { color: true, conSoluciones: true, alumno: 'Lucía' }, f);
   assert.ok(fs.statSync(f).size > 3000);
 });
+test('coste y saldo', () => {
+  const { costeDeUso } = require('../src/ai');
+  // 20.000 tokens de entrada y 3.000 de salida en Opus 5.5: 0,08 + 0,06 = 0,14 $
+  assert.equal(costeDeUso({ input_tokens: 20000, output_tokens: 3000 }, 'claude-opus-5-5'), 0.14);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'st'));
+  const s = new Store(dir);
+  s.anotarGasto(0.5);
+  assert.equal(s.fijarSaldo('5', '1').restante, 5);
+  s.anotarGasto(0.14);
+  assert.equal(s.getSaldo().restante, 4.86);
+  assert.equal(s.sumarRecarga('10').restante, 14.86);
+  assert.equal(s.fijarSaldo(null, '2').restante, 14.86);
+  assert.equal(new Store(dir).getSaldo().aviso, 2);
+});

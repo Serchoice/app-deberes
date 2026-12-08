@@ -104,6 +104,7 @@ ipcMain.handle('nav:cerrarSesion', async () => {
 // ---------- Acceso con clave ----------
 ipcMain.handle('acceso:estado', () => ({
   hayClave: store.hasClave(), ...estado, hayApiKey: !!store.data.apiKey,
+  saldo: store.getSaldo(),
   usosMuestra: store.demoUsosRestantes(LIMITE_MUESTRA), limiteMuestra: LIMITE_MUESTRA, tiposMuestra: TIPOS_MUESTRA,
 }));
 ipcMain.handle('acceso:crearClave', (_e, clave) => {
@@ -130,6 +131,8 @@ function exigeEntrada() {
 
 // ---------- Ajustes ----------
 ipcMain.handle('ajustes:get', () => { exigeCompleto(); return { apiKey: store.data.apiKey ? '••••' + store.data.apiKey.slice(-4) : '' }; });
+ipcMain.handle('ajustes:fijarSaldo', (_e, restante, aviso) => { exigeCompleto(); return store.fijarSaldo(restante, aviso); });
+ipcMain.handle('ajustes:sumarRecarga', (_e, d) => { exigeCompleto(); return store.sumarRecarga(d); });
 ipcMain.handle('ajustes:setApiKey', (_e, key) => { exigeCompleto(); store.data.apiKey = String(key || '').trim(); store.save(); return true; });
 ipcMain.handle('ajustes:cambiarClave', (_e, actual, nueva) => {
   exigeCompleto();
@@ -172,10 +175,18 @@ ipcMain.handle('generar', async (_e, { perfilId, tipo, fuentes, opciones }) => {
   if (!fuentes || !fuentes.length) throw new Error('Añade al menos un archivo o página.');
   const bloques = [];
   for (const f of fuentes) bloques.push(...await fuenteABloques(f));
-  const datos = await generarMaterial({ apiKey: store.data.apiKey, perfil, tipo, bloques, opciones });
+  let r;
+  try {
+    r = await generarMaterial({ apiKey: store.data.apiKey, perfil, tipo, bloques, opciones });
+  } catch (e) {
+    if (e && e.coste) store.anotarGasto(e.coste); // también se paga una respuesta fallida
+    throw e;
+  }
+  const { datos, coste, tokens } = r;
+  store.anotarGasto(coste);
   if (estado.muestra) store.demoGastarUso();
   return store.addMaterial({
-    perfilId, tipo, datos, materia: opciones.materia || datos.materia || '',
+    perfilId, tipo, datos, coste, tokens, materia: opciones.materia || datos.materia || '',
     fuentes: fuentes.map((f) => f.nombre),
   });
 });

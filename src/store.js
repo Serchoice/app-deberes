@@ -12,6 +12,8 @@ const DEFAULTS = {
   perfiles: [],
   materiales: [],
   demo: { dia: '', usos: 0 },
+  // Saldo de la cuenta de la API: lo anotan los padres; la app resta el gasto estimado.
+  saldo: { recargado: 0, gastado: 0, aviso: 1 },
 };
 
 class Store {
@@ -66,6 +68,38 @@ class Store {
     if (this.data.demo.dia !== hoy) this.data.demo = { dia: hoy, usos: 0 };
     this.data.demo.usos += 1;
     this.save();
+  }
+
+  // ---- Saldo (estimación) ----
+  getSaldo() {
+    const s = { ...DEFAULTS.saldo, ...(this.data.saldo || {}) };
+    return { ...s, restante: Math.round((s.recargado - s.gastado) * 100) / 100 };
+  }
+
+  anotarGasto(dolares) {
+    const s = { ...DEFAULTS.saldo, ...(this.data.saldo || {}) };
+    s.gastado = Math.round((s.gastado + (Number(dolares) || 0)) * 10000) / 10000;
+    this.data.saldo = s; this.save();
+    return this.getSaldo();
+  }
+
+  // Fija el saldo que hay ahora en la cuenta (por ejemplo, el que se ve en la web de Anthropic).
+  fijarSaldo(restante, aviso) {
+    const s = { ...DEFAULTS.saldo, ...(this.data.saldo || {}) };
+    if (restante !== null && restante !== undefined && restante !== '') {
+      const r = Math.max(0, Number(String(restante).replace(',', '.')) || 0);
+      s.recargado = Math.round((r + s.gastado) * 10000) / 10000;
+    }
+    if (aviso !== undefined && aviso !== '') s.aviso = Math.max(0, Number(String(aviso).replace(',', '.')) || 0);
+    this.data.saldo = s; this.save();
+    return this.getSaldo();
+  }
+
+  sumarRecarga(dolares) {
+    const s = { ...DEFAULTS.saldo, ...(this.data.saldo || {}) };
+    s.recargado = Math.round((s.recargado + Math.max(0, Number(String(dolares).replace(',', '.')) || 0)) * 10000) / 10000;
+    this.data.saldo = s; this.save();
+    return this.getSaldo();
   }
 
   // ---- Perfiles ----

@@ -6,6 +6,28 @@ const Anthropic = SDK.default || SDK.Anthropic || SDK;
 
 const MODELO = 'claude-opus-5-5';
 
+// Precios en dólares por millón de tokens (tarifa pública de Anthropic, dic. 2026).
+// Si la respuesta la da un modelo de respaldo se usa su precio.
+const PRECIOS = {
+  'claude-opus-5-5': { entrada: 4, salida: 20 },
+  'claude-opus-5': { entrada: 5, salida: 25 },
+  'claude-opus-4-8': { entrada: 5, salida: 25 },
+  'claude-sonnet-5-5': { entrada: 2, salida: 10 },
+  'claude-fable-5-2': { entrada: 8, salida: 40 },
+};
+
+// Coste estimado de una respuesta a partir de los tokens que informa la API.
+function costeDeUso(usage, modelo) {
+  if (!usage) return 0;
+  const clave = Object.keys(PRECIOS).find((k) => String(modelo || '').startsWith(k)) || MODELO;
+  const p = PRECIOS[clave];
+  const entrada = (usage.input_tokens || 0) * p.entrada
+    + (usage.cache_creation_input_tokens || 0) * p.entrada * 1.25
+    + (usage.cache_read_input_tokens || 0) * p.entrada * 0.1;
+  const salida = (usage.output_tokens || 0) * p.salida;
+  return Math.round(((entrada + salida) / 1e6) * 10000) / 10000;
+}
+
 const TIPOS = {
   resumen: 'un RESUMEN PARA ESTUDIAR, dividido en secciones claras con las ideas clave, definiciones y ejemplos',
   esquema: 'un ESQUEMA para estudiar: ideas principales y sus subideas, jerarquizado y fácil de memorizar',
@@ -109,12 +131,14 @@ async function generarMaterial({ apiKey, perfil, tipo, bloques, opciones = {} })
     else throw traducirError(e);
   }
 
-  if (msg.stop_reason === 'refusal') throw new Error('La IA no ha podido procesar este material. Prueba con otras páginas.');
-  if (msg.stop_reason === 'max_tokens') throw new Error('El material es demasiado largo para hacerlo de una vez. Prueba con menos páginas.');
+  const coste = costeDeUso(msg.usage, msg.model);
+  const fallo = (texto) => Object.assign(new Error(texto), { coste });
+  if (msg.stop_reason === 'refusal') throw fallo('La IA no ha podido procesar este material. Prueba con otras páginas.');
+  if (msg.stop_reason === 'max_tokens') throw fallo('El material es demasiado largo para hacerlo de una vez. Prueba con menos páginas.');
   const texto = msg.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
   let datos;
-  try { datos = JSON.parse(texto); } catch (_) { throw new Error('La respuesta de la IA llegó incompleta. Vuelve a intentarlo.'); }
-  return limpiar(datos);
+  try { datos = JSON.parse(texto); } catch (_) { throw fallo('La respuesta de la IA llegó incompleta. Vuelve a intentarlo.'); }
+  return { datos: limpiar(datos), coste, tokens: { entrada: msg.usage.input_tokens, salida: msg.usage.output_tokens } };
 }
 
 function limpiar(d) {
@@ -146,4 +170,4 @@ function traducirError(e) {
   return e instanceof Error ? e : new Error(String(e));
 }
 
-module.exports = { generarMaterial, ESQUEMA, systemPrompt, peticion, normaliza, limpiar, MODELO };
+module.exports = { generarMaterial, costeDeUso, PRECIOS, ESQUEMA, systemPrompt, peticion, normaliza, limpiar, MODELO };

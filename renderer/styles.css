@@ -108,3 +108,13 @@ label { display: block; font-size: .9em; font-weight: 600; }
 .quiz .frase-en { font-size: 1.6em; text-align: center; color: var(--pri); margin: 10px 0 4px; }
 .quiz .final { text-align: center; } .quiz .nota-final { font-size: 70px; font-weight: 800; color: var(--pri); }
 .quiz .premio { margin: 16px auto; padding: 14px; border: 3px dashed var(--acento); border-radius: var(--radio); max-width: 460px; font-size: 1.15em; }
+
+.saldo { font-size: .85em; font-weight: 600; color: #1b7a4b; background: #e6f7ee; border-radius: 8px; padding: 4px 8px; margin-right: 6px; cursor: help; }
+.saldo.bajo { color: #8e2318; background: #fdecea; }
+.aviso-saldo { color: #8e2318; background: #fdecea; border-radius: 8px; padding: 8px 10px; font-size: .9em; }
+.caja-saldo { background: #f2f5fc; border-radius: 10px; padding: 10px 14px; margin-bottom: 10px; }
+.caja-saldo .grande { font-size: 1.6em; font-weight: 800; color: var(--pri); }
+.barra > div { white-space: nowrap; }
+.barra .logo.peq small { white-space: nowrap; }
+.barra .quien { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; }
+.barra .btn { padding: 7px 12px; }
