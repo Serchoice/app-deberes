@@ -1,0 +1,415 @@
+// Generador de material SIN IA (gratis y sin conexión).
+// Usa técnicas clásicas: frecuencia de palabras para elegir las frases más
+// importantes, títulos del texto para el esquema, patrones «X es…» para el
+// vocabulario, y preguntas de huecos, verdadero/falso y tipo test hechas a
+// partir de las frases del propio texto. Devuelve el mismo formato que la IA.
+
+const STOP = new Set(`a al algo algun alguna algunas alguno algunos ante antes aquel aquella aquellas aquello aquellos aqui asi aun aunque bajo bien cada casi como con contra cual cuales cuando cuanto de del desde donde dos e el ella ellas ello ellos en entre era eran es esa esas ese eso esos esta estaba estan estar estas este esto estos fue fueron ha habia han hasta hay la las le les lo los mas me mi mientras muy nada ni no nos nosotros o otra otras otro otros para pero poco por porque que quien quienes se sea segun ser si sido sin sobre son su sus tambien tan tanto te tiene tienen todo todos tu tus un una unas uno unos y ya yo puede pueden hace hacen asi cual cuales mismo misma mismos mismas dentro fuera tras vez veces cosas cosa parte partes forma formas tipo tipos ejemplo ejemplos actividad actividades pagina unidad tema
+the of and to in is are was were be been a an that this these those it its for on with as by at from or not but have has had do does did can will would should could which who whom what when where why how all any some more most other such no nor only own same so than too very just also into out up down over under again then once there here their they them he she his her we our you your i me my`.split(/\s+/));
+
+const quitaTildes = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '');
+const norm = (s) => quitaTildes(String(s).toLowerCase());
+
+// Generador pseudoaleatorio con semilla, para que un mismo material dé siempre
+// el mismo resultado salvo que se pida otra variante.
+function rng(semilla) {
+  let x = semilla >>> 0 || 1;
+  return () => { x ^= x << 13; x >>>= 0; x ^= x >> 17; x ^= x << 5; x >>>= 0; return x / 4294967296; };
+}
+function barajar(arr, r) {
+  const a = arr.slice();
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+  return a;
+}
+
+// ---------------- Análisis del texto ----------------
+function limpiarTexto(t) {
+  return String(t || '')
+    .replace(/\r/g, '')
+    .replace(/[ \t ]+/g, ' ')
+    .replace(/(\w)-\n(\w)/g, '$1$2') // palabras cortadas con guion al final de línea
+    .replace(/[•▪●■◦·]\s*/g, '\n• ')
+    .split('\n').map((l) => l.trim()).join('\n');
+}
+
+function esTitulo(l, siguiente) {
+  if (!l || l.length > 70 || l.length < 3) return false;
+  if (/[.,;:]$/.test(l)) return false;
+  if (/^•/.test(l)) return false;
+  const palabras = l.split(/\s+/);
+  if (palabras.length > 9) return false;
+  if (/^(\d+(\.\d+)*[.)]?|[IVX]+\.|tema|unidad|lecci[oó]n|cap[ií]tulo)\s/i.test(l)) return true;
+  if (l === l.toUpperCase() && /[A-ZÁÉÍÓÚÑ]{3}/.test(l)) return true;
+  // línea corta en mayúscula inicial seguida de un párrafo largo
+  return /^[A-ZÁÉÍÓÚÑ¿¡]/.test(l) && !!siguiente && siguiente.length > 60 && palabras.length <= 6;
+}
+
+function aTitulo(l) {
+  let t = l.replace(/^(\d+(\.\d+)*[.)]?|[IVX]+\.)\s*/, '').trim();
+  if (t === t.toUpperCase()) t = (t.charAt(0) + t.slice(1).toLowerCase()).replace(/([.:] )(\p{Ll})/gu, (m, a, b) => a + b.toUpperCase());
+  return t;
+}
+
+// Separa en secciones { titulo, parrafos: [texto] }
+function secciones(texto) {
+  const lineas = limpiarTexto(texto).split('\n');
+  const out = []; let actual = { titulo: '', parrafos: [] }; let par = '';
+  const cerrarPar = () => { if (par.trim()) actual.parrafos.push(par.trim()); par = ''; };
+  for (let i = 0; i < lineas.length; i++) {
+    const l = lineas[i];
+    if (!l) { cerrarPar(); continue; }
+    if (esTitulo(l, lineas[i + 1] || lineas[i + 2])) {
+      cerrarPar();
+      if (actual.titulo || actual.parrafos.length) out.push(actual);
+      actual = { titulo: aTitulo(l), parrafos: [] };
+      continue;
+    }
+    if (/^•/.test(l)) { cerrarPar(); par = l.replace(/^•\s*/, ''); cerrarPar(); continue; }
+    par += (par ? ' ' : '') + l;
+    if (/[.!?]$/.test(l) && par.length > 400) cerrarPar();
+  }
+  cerrarPar();
+  if (actual.titulo || actual.parrafos.length) out.push(actual);
+  const res = out.filter((s) => s.parrafos.join(' ').length > 20);
+  res.primerTitulo = (out.find((s) => s.titulo) || {}).titulo || '';
+  return res;
+}
+
+function frases(parrafo) {
+  return (parrafo.match(/[^.!?]+[.!?]+(?=\s|$)|[^.!?]+$/g) || [])
+    .map((f) => f.trim())
+    .filter((f) => f.split(/\s+/).length >= 4);
+}
+
+function palabras(f) {
+  return (f.match(/[A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9]+/g) || []);
+}
+
+function frecuencias(todas) {
+  const fr = new Map();
+  for (const f of todas) {
+    for (const w of palabras(f)) {
+      const n = norm(w);
+      if (n.length < 4 || STOP.has(n) || /^\d+$/.test(n)) continue;
+      fr.set(n, (fr.get(n) || 0) + 1);
+    }
+  }
+  return fr;
+}
+
+function puntuar(f, fr, posicion) {
+  const ws = palabras(f).map(norm).filter((w) => w.length >= 4 && !STOP.has(w));
+  if (!ws.length) return 0;
+  const s = ws.reduce((a, w) => a + (fr.get(w) || 0), 0) / Math.sqrt(ws.length + 2);
+  const bonus = posicion === 0 ? 1.3 : 1;
+  const def = /\b(es|son|se llama|se denomina|consiste|significa|sirve para)\b/i.test(f) ? 1.25 : 1;
+  return s * bonus * def;
+}
+
+// Términos clave: palabras frecuentes y nombres propios (en su forma original).
+const DETERMINANTES = new Set(['el', 'la', 'los', 'las', 'un', 'una', 'unos', 'unas', 'del', 'al', 'su', 'sus', 'este', 'esta', 'estos', 'estas', 'the', 'a', 'an', 'my', 'your']);
+
+function terminosClave(todas, fr, max = 40) {
+  const formas = new Map(); const sustantivos = new Set();
+  for (const f of todas) {
+    const ws = palabras(f);
+    ws.forEach((w, i) => { if (i > 0 && DETERMINANTES.has(norm(ws[i - 1]))) sustantivos.add(norm(w)); });
+    for (const w of ws) {
+      const n = norm(w);
+      if (!fr.has(n)) continue;
+      if (!formas.has(n)) formas.set(n, new Map());
+      const m = formas.get(n); m.set(w, (m.get(w) || 0) + 1);
+    }
+  }
+  return [...fr.entries()].filter(([, c]) => c >= 1).sort((a, b) => b[1] - a[1]).slice(0, max)
+    .map(([n, c]) => {
+      const variantes = [...formas.get(n).entries()].sort((a, b) => b[1] - a[1]);
+      const minus = variantes.find(([w]) => w === w.toLowerCase());
+      return { norma: n, forma: (minus || variantes[0])[0], veces: c, sustantivo: sustantivos.has(n) };
+    });
+}
+
+function definiciones(todas) {
+  const out = []; const vistos = new Set();
+  const re = /^(?:(?:el|la|los|las|un|una)\s+)?([A-Za-zÁÉÍÓÚÜÑáéíóúüñ][\wÁÉÍÓÚÜÑáéíóúüñ ]{1,40}?)\s+(es|son|se llama|se llaman|se denomina|se denominan|consiste en|significa)\s+(.{8,180}?)[.!?]?$/i;
+  for (const f of todas) {
+    const m = f.match(re);
+    if (!m) continue;
+    const termino = m[1].trim();
+    if (termino.split(/\s+/).length > 4 || STOP.has(norm(termino))) continue;
+    const k = norm(termino);
+    if (vistos.has(k)) continue;
+    vistos.add(k);
+    let def = m[3].trim();
+    if (/^se /i.test(m[2])) def = `Se llama así a: ${def}`;
+    out.push({ termino: termino.charAt(0).toUpperCase() + termino.slice(1), definicion: def.charAt(0).toUpperCase() + def.slice(1), frase: f });
+  }
+  return out;
+}
+
+function acortar(f, max = 130) {
+  if (f.length <= max) return f;
+  const corte = f.slice(0, max);
+  const i = Math.max(corte.lastIndexOf(','), corte.lastIndexOf(';'), corte.lastIndexOf(' y '));
+  return (i > 50 ? corte.slice(0, i) : corte.slice(0, corte.lastIndexOf(' '))) + '…';
+}
+
+function analizar(texto) {
+  const secs = secciones(texto);
+  const todas = secs.flatMap((s) => s.parrafos.flatMap(frases));
+  const fr = frecuencias(todas);
+  const terminos = terminosClave(todas, fr);
+  const puntuadas = [];
+  secs.forEach((s, si) => s.parrafos.forEach((p) => frases(p).forEach((f, fi) => {
+    puntuadas.push({ f, si, score: puntuar(f, fr, fi), orden: puntuadas.length });
+  })));
+  return { secs, todas, fr, terminos, puntuadas, defs: definiciones(todas) };
+}
+
+// ---------------- Resumen y esquema ----------------
+function resumir(A, perfil) {
+  const pequeño = (perfil.edad || 12) <= 10;
+  const maxPorSec = pequeño ? 3 : 4;
+  const secs = A.secs.length ? A.secs : [{ titulo: '', parrafos: [A.todas.join(' ')] }];
+  // Si no hay títulos y el texto es largo, se divide en partes de igual tamaño.
+  let grupos = secs.map((s, i) => ({ titulo: s.titulo, idx: [i] }));
+  if (secs.length === 1 && A.puntuadas.length > 14) {
+    const partes = Math.min(5, Math.ceil(A.puntuadas.length / 10));
+    grupos = Array.from({ length: partes }, (_, i) => ({ titulo: '', rango: [Math.floor((i * A.puntuadas.length) / partes), Math.floor(((i + 1) * A.puntuadas.length) / partes)] }));
+  }
+  return grupos.map((g, gi) => {
+    const cand = g.rango ? A.puntuadas.slice(g.rango[0], g.rango[1]) : A.puntuadas.filter((p) => g.idx.includes(p.si));
+    const n = cand.length <= 2 ? cand.length : Math.max(2, Math.min(maxPorSec, Math.ceil(cand.length * 0.5)));
+    const elegidas = cand.slice().sort((a, b) => b.score - a.score).slice(0, n).sort((a, b) => a.orden - b.orden);
+    const clave = elegidas.slice().sort((a, b) => b.score - a.score).slice(0, 2).map((p) => acortar(p.f, 110));
+    let titulo = g.titulo;
+    if (!titulo) {
+      const ws = cand.flatMap((p) => palabras(p.f).map(norm)).filter((w) => A.fr.has(w));
+      const top = A.terminos.find((t) => ws.includes(t.norma));
+      titulo = top ? `${gi + 1}. ${top.forma.charAt(0).toUpperCase() + top.forma.slice(1)}` : `Parte ${gi + 1}`;
+    }
+    return { titulo, texto: elegidas.map((p) => p.f).join(' '), puntos_clave: clave };
+  }).filter((s) => s.texto);
+}
+
+function esquematizar(A) {
+  if (A.secs.length >= 2 && A.secs.some((s) => s.titulo)) {
+    return A.secs.filter((s) => s.titulo).map((s, si) => {
+      const cand = A.puntuadas.filter((p) => A.secs.indexOf(s) === p.si).sort((a, b) => b.score - a.score).slice(0, 3)
+        .sort((a, b) => a.orden - b.orden);
+      return { idea: s.titulo, subideas: cand.map((p) => acortar(p.f, 90)) };
+    });
+  }
+  // Sin títulos: las ideas son los términos más importantes.
+  const usadas = new Set();
+  return A.terminos.slice(0, 6).map((t) => {
+    const p = A.puntuadas.filter((x) => !usadas.has(x.orden) && palabras(x.f).map(norm).includes(t.norma)).sort((a, b) => b.score - a.score).slice(0, 2);
+    p.forEach((x) => usadas.add(x.orden));
+    return { idea: t.forma.charAt(0).toUpperCase() + t.forma.slice(1), subideas: p.map((x) => acortar(x.f, 90)) };
+  }).filter((e) => e.subideas.length);
+}
+
+// ---------------- Preguntas ----------------
+function pistaDe(resp) {
+  const r = String(resp);
+  if (/^\d/.test(r)) return 'Es un número que aparece en el tema.';
+  return `Empieza por «${r.charAt(0).toUpperCase()}» y tiene ${r.replace(/\s/g, '').length} letras.`;
+}
+
+function variantesAceptadas(resp) {
+  const r = String(resp); const out = new Set([quitaTildes(r)]);
+  if (/s$/i.test(r)) out.add(r.replace(/e?s$/i, '')); else out.add(r + 's');
+  return [...out].filter((x) => x !== r);
+}
+
+function huecoEn(f, termino) {
+  const re = new RegExp(`(^|[^\\wÁÉÍÓÚÜÑáéíóúüñ])(${termino.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})(?=[^\\wÁÉÍÓÚÜÑáéíóúüñ]|$)`, 'i');
+  const m = f.match(re);
+  if (!m) return null;
+  const real = m[2];
+  return { texto: f.replace(re, `$1____`), real };
+}
+
+function numerosEn(f) { return (f.match(/\b\d{1,7}(?:[.,]\d+)?\b/g) || []).filter((n) => !/^0$/.test(n)); }
+
+function distractoresNumero(n, r) {
+  const v = Number(n.replace(',', '.'));
+  const set = new Set();
+  const cands = [v + 1, v - 1, v * 2, Math.round(v / 2), v + 10, v - 10, v + 100, v * 10].filter((x) => x > 0 && x !== v);
+  for (const c of barajar(cands, r)) { set.add(String(Number.isInteger(c) ? c : c.toFixed(1)).replace('.', n.includes(',') ? ',' : '.')); if (set.size === 3) break; }
+  return [...set];
+}
+
+function distractoresTermino(t, A, r, dificultad) {
+  const plural = /s$/i.test(t);
+  let pool = A.terminos.filter((x) => x.sustantivo && x.norma !== norm(t) && !norm(t).includes(x.norma) && !x.norma.includes(norm(t)));
+  const mismoNumero = pool.filter((x) => /s$/.test(x.norma) === plural);
+  if (mismoNumero.length >= 3) pool = mismoNumero;
+  // En difícil se eligen palabras de longitud parecida (más confusas).
+  const orden = dificultad === 'dificil'
+    ? pool.slice().sort((a, b) => Math.abs(a.forma.length - t.length) - Math.abs(b.forma.length - t.length))
+    : barajar(pool, r);
+  const mayus = /^[A-ZÁÉÍÓÚÑ]/.test(t);
+  return orden.slice(0, 3).map((x) => (mayus ? x.forma.charAt(0).toUpperCase() + x.forma.slice(1) : x.forma));
+}
+
+const CONTRARIOS = [
+  ['no renovables', 'renovables'], ['no se agotan', 'se agotan'], ['más', 'menos'], ['mayor', 'menor'], ['mayores', 'menores'],
+  ['aumentan', 'disminuyen'], ['aumenta', 'disminuye'], ['siempre', 'nunca'], ['antes', 'después'], ['norte', 'sur'], ['este', 'oeste'],
+  ['grande', 'pequeño'], ['grandes', 'pequeños'], ['caliente', 'frío'], ['positivo', 'negativo'], ['vertebrados', 'invertebrados'],
+  ['animales', 'plantas'], ['sólido', 'líquido'], ['primero', 'último'], ['puede', 'no puede'], ['pueden', 'no pueden'],
+];
+
+// Crea una versión FALSA de una frase cambiando un dato. Si no se puede hacer
+// de forma limpia devuelve null (y la pregunta será verdadera).
+function falsear(f, A, r) {
+  const nums = numerosEn(f);
+  if (nums.length) { const otro = distractoresNumero(nums[0], r)[0]; if (otro) return f.replace(nums[0], otro); }
+  // Si la frase es una definición, se le pone la definición de otro término.
+  const d = A.defs.find((x) => x.frase === f);
+  if (d) {
+    const otra = barajar(A.defs.filter((x) => x !== d), r)[0];
+    if (otra) {
+      const m = f.match(/\s(es|son|se llama|se llaman|se denomina|se denominan|consiste en|significa)\s/i);
+      const resto = otra.frase.split(/\s(?:es|son|se llama|se llaman|se denomina|se denominan|consiste en|significa)\s/i)[1];
+      if (m && resto) return f.slice(0, m.index + m[0].length) + resto;
+    }
+  }
+  // Palabras contrarias (más/menos, renovables/no renovables...).
+  for (const [a, b] of barajar(CONTRARIOS, r)) {
+    for (const [x, y] of [[a, b], [b, a]]) {
+      const re = new RegExp(`(^|[^\\wáéíóúñ])${x}(?=[^\\wáéíóúñ]|$)`, 'i');
+      if (re.test(f) && !(x === 'renovables' && /no renovables/i.test(f)) && !(x === 'se agotan' && /no se agotan/i.test(f))) {
+        return f.replace(re, `$1${y}`);
+      }
+    }
+  }
+  // Cambiar un sustantivo clave por otro.
+  const ws = palabras(f);
+  const clave = A.terminos.filter((t) => t.sustantivo && ws.some((w) => norm(w) === t.norma));
+  if (clave.length) {
+    const t = clave[Math.floor(r() * clave.length)];
+    const real = ws.find((w) => norm(w) === t.norma);
+    const otro = distractoresTermino(real, A, r, 'normal')[0];
+    const h = huecoEn(f, real);
+    if (otro && h) return h.texto.replace('____', otro);
+  }
+  return null;
+}
+
+function generarPreguntas(A, { numPreguntas = 10, dificultad = 'normal', tiposPregunta = 'mezcla', ingles = false, semilla = 1, edad = 12 }) {
+  const r = rng(semilla);
+  const maxPal = edad <= 10 ? 28 : 40;
+  let cand = A.puntuadas.filter((p) => { const n = p.f.split(/\s+/).length; return n >= 5 && n <= maxPal; });
+  if (cand.length < numPreguntas) cand = A.puntuadas.slice();
+  // Fácil: las frases más importantes. Difícil: también detalles.
+  cand.sort((a, b) => b.score - a.score);
+  if (dificultad === 'facil') cand = cand.slice(0, Math.max(numPreguntas * 2, 8));
+  cand = barajar(cand, r);
+
+  let tipos;
+  if (tiposPregunta === 'test') tipos = ['opcion_multiple', 'verdadero_falso'];
+  else if (tiposPregunta === 'escribir') tipos = ['rellenar_hueco', 'respuesta_corta'];
+  else tipos = dificultad === 'facil' ? ['opcion_multiple', 'verdadero_falso', 'opcion_multiple', 'rellenar_hueco']
+    : dificultad === 'dificil' ? ['rellenar_hueco', 'opcion_multiple', 'respuesta_corta', 'verdadero_falso', 'rellenar_hueco']
+      : ['opcion_multiple', 'rellenar_hueco', 'verdadero_falso', 'respuesta_corta'];
+
+  const out = []; const usadas = new Set(); const defsUsadas = new Set(); const respuestas = new Map();
+  const tryHueco = (p) => {
+    const ws = palabras(p.f);
+    const nums = numerosEn(p.f);
+    // Se prefieren sustantivos, y que la misma respuesta no se repita mucho.
+    const terms = A.terminos.filter((t) => t.sustantivo && ws.some((w) => norm(w) === t.norma))
+      .sort((a, b) => (respuestas.get(a.norma) || 0) - (respuestas.get(b.norma) || 0) || (dificultad === 'dificil' ? a.veces - b.veces : b.veces - a.veces));
+    const lista = terms.filter((t) => (respuestas.get(t.norma) || 0) < 2);
+    if (nums.length && (r() < 0.4 || !lista.length)) return { real: nums[0], texto: p.f.replace(nums[0], '____'), numero: true };
+    for (const t of lista) {
+      const real = ws.find((w) => norm(w) === t.norma);
+      const h = huecoEn(p.f, real);
+      if (h) { respuestas.set(t.norma, (respuestas.get(t.norma) || 0) + 1); return h; }
+    }
+    return null;
+  };
+
+  let intentos = 0;
+  while (out.length < numPreguntas && intentos < numPreguntas * 12) {
+    const tipo = tipos[(out.length + intentos) % tipos.length];
+    intentos++;
+    if (tipo === 'respuesta_corta') {
+      const d = A.defs.find((x) => !defsUsadas.has(x.termino));
+      if (!d) continue;
+      defsUsadas.add(d.termino);
+      out.push({ tipo, enunciado: `¿Cómo se llama? → ${d.definicion.replace(/^Se llama así a: /, '')}`, opciones: [], respuesta_correcta: d.termino,
+        respuestas_aceptadas: variantesAceptadas(d.termino), pista: pistaDe(d.termino), explicacion: `El texto dice: «${d.frase}»` });
+      continue;
+    }
+    const p = cand.find((x) => !usadas.has(x.orden));
+    if (!p) { usadas.clear(); if (intentos > numPreguntas * 6) break; continue; }
+    usadas.add(p.orden);
+    if (tipo === 'verdadero_falso') {
+      const falsa = r() < 0.55 ? falsear(p.f, A, r) : null;
+      out.push({ tipo, enunciado: `¿Verdadero o falso? ${falsa || p.f}`, opciones: ['Verdadero', 'Falso'], respuesta_correcta: falsa ? 'Falso' : 'Verdadero',
+        respuestas_aceptadas: [], pista: 'Fíjate bien en cada palabra y en los números.',
+        explicacion: falsa ? `Es falso. Lo correcto, según el texto, es: «${p.f}»` : `Es verdadero: el texto dice exactamente eso.` });
+      continue;
+    }
+    const h = tryHueco(p);
+    if (!h) continue;
+    if (tipo === 'opcion_multiple') {
+      const dis = h.numero ? distractoresNumero(h.real, r) : distractoresTermino(h.real, A, r, dificultad);
+      if (dis.length < 2) { out.push({ tipo: 'rellenar_hueco', enunciado: `Completa: ${h.texto}`, opciones: [], respuesta_correcta: h.real, respuestas_aceptadas: variantesAceptadas(h.real), pista: pistaDe(h.real), explicacion: `La frase completa es: «${p.f}»` }); continue; }
+      out.push({ tipo, enunciado: `¿Qué palabra falta? ${h.texto}`, opciones: barajar([h.real, ...dis], r), respuesta_correcta: h.real,
+        respuestas_aceptadas: [], pista: pistaDe(h.real), explicacion: `La frase completa es: «${p.f}»` });
+    } else {
+      out.push({ tipo: 'rellenar_hueco', enunciado: `Completa: ${h.texto}`, opciones: [], respuesta_correcta: h.real,
+        respuestas_aceptadas: variantesAceptadas(h.real), pista: pistaDe(h.real), explicacion: `La frase completa es: «${p.f}»` });
+    }
+  }
+
+  if (ingles) {
+    const en = A.todas.filter((f) => { const ws = palabras(f).map((w) => w.toLowerCase()); const ingl = ws.filter((w) => /^(the|is|are|a|an|and|to|of|in|my|it|i|you|he|she|we|they|this|that|have|has|can|do|does)$/.test(w)).length; return ws.length >= 2 && ws.length <= 10 && ingl / ws.length > 0.2; });
+    barajar(en, r).slice(0, Math.min(3, Math.ceil(numPreguntas / 4))).forEach((f) => {
+      const pos = Math.floor(r() * (out.length + 1));
+      out.splice(pos, 0, { tipo: 'pronunciacion', enunciado: f.replace(/[.!?]+$/, ''), opciones: [], respuesta_correcta: f.replace(/[.!?]+$/, ''), respuestas_aceptadas: [], pista: '', explicacion: '' });
+    });
+    if (out.length > numPreguntas) out.length = numPreguntas;
+  }
+  return out;
+}
+
+// ---------------- Punto de entrada ----------------
+const CONSEJOS = {
+  peque: 'Lee el resumen en voz alta y explícaselo a alguien de casa con tus palabras. ¡Así se aprende mejor!',
+  mayor: 'Repasa el esquema, tapa las respuestas e intenta recordarlas. Después haz los ejercicios sin mirar.',
+};
+
+function generarLocal({ textos, tipo, perfil = {}, opciones = {} }) {
+  const texto = textos.map((t) => t.texto).join('\n\n');
+  const A = analizar(texto);
+  if (A.todas.length < 3) throw new Error('No he encontrado suficiente texto en los apuntes. Si son fotos, que se vean nítidas y derechas; o usa el modo Con IA.');
+  const titulo = A.secs.primerTitulo ? A.secs.primerTitulo : (textos[0] && textos[0].nombre ? textos[0].nombre.replace(/\.[a-z]+$/i, '') : 'Material de estudio');
+  const ingles = /ingl|english/i.test(opciones.materia || '');
+  const datos = {
+    titulo, materia: opciones.materia || '', nivel: perfil.curso || '',
+    introduccion: '', secciones: [], esquema: [], vocabulario: [], preguntas: [], consejo_final: '',
+    generadoSinIA: true,
+  };
+  const semilla = opciones.semilla || (Date.now() & 0xffff);
+  const n = Math.max(3, Math.min(30, Number(opciones.numPreguntas) || (tipo === 'examen' ? 10 : 12)));
+  if (tipo === 'resumen') {
+    datos.introduccion = 'Resumen hecho automáticamente con las frases más importantes de tus apuntes.';
+    datos.secciones = resumir(A, perfil);
+    datos.vocabulario = A.defs.slice(0, 10).map(({ termino, definicion }) => ({ termino, definicion }));
+    datos.preguntas = generarPreguntas(A, { numPreguntas: 3, dificultad: 'facil', tiposPregunta: 'test', semilla, edad: perfil.edad });
+    datos.consejo_final = (perfil.edad || 12) <= 10 ? CONSEJOS.peque : CONSEJOS.mayor;
+  } else if (tipo === 'esquema') {
+    datos.esquema = esquematizar(A);
+    datos.vocabulario = A.defs.slice(0, 8).map(({ termino, definicion }) => ({ termino, definicion }));
+  } else {
+    datos.preguntas = generarPreguntas(A, { numPreguntas: n, dificultad: opciones.dificultad, tiposPregunta: opciones.tiposPregunta, ingles, semilla, edad: perfil.edad });
+    if (!datos.preguntas.length) throw new Error('No he podido sacar preguntas de este texto. Prueba con más páginas o con el modo Con IA.');
+  }
+  return datos;
+}
+
+module.exports = { generarLocal, analizar, secciones, frases, generarPreguntas, resumir, esquematizar, definiciones };

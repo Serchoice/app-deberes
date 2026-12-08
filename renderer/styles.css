@@ -126,3 +126,8 @@ label { display: block; font-size: .9em; font-weight: 600; }
 .tabla-apuntes .nom b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tabla-apuntes small { color: #778; }
 .tabla-apuntes .tam { width: 70px; text-align: right; color: #556; font-variant-numeric: tabular-nums; }
+
+.motor { display: flex; border: 2px solid var(--pri2); border-radius: var(--radio); overflow: hidden; margin-bottom: 4px; }
+.motor button { flex: 1; border: 0; background: #fff; font: inherit; font-weight: 600; padding: 9px; cursor: pointer; color: var(--pri); }
+.motor button.activo { background: var(--pri); color: #fff; }
+.tag-local { background: #e6f7ee; color: #0f6b3d; border-radius: 6px; font-size: 11px; padding: 1px 6px; margin-left: 4px; }

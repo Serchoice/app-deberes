@@ -65,3 +65,30 @@ test('peticion respeta nº de preguntas, dificultad y tipos', () => {
   assert.equal(numPreguntas(undefined), 0);
   assert.doesNotMatch(peticion('resumen', {}, { numPreguntas: 20 }), /EXACTAMENTE/);
 });
+test('modo sin IA: resumen, esquema y examen', () => {
+  const { generarLocal } = require('../src/local');
+  const texto = fs.readFileSync(path.join(__dirname, 'texto-ejemplo.txt'), 'utf8');
+  const textos = [{ nombre: 'energia.txt', texto }];
+  const perfil = { edad: 10, curso: '5º de Primaria' };
+  const r = generarLocal({ textos, tipo: 'resumen', perfil, opciones: { semilla: 7 } });
+  assert.ok(r.secciones.length >= 3, 'secciones');
+  assert.ok(r.vocabulario.some((v) => /energ/i.test(v.termino)), 'vocabulario');
+  const e = generarLocal({ textos, tipo: 'esquema', perfil, opciones: { semilla: 7 } });
+  assert.ok(e.esquema.length >= 3);
+  for (const [tp, dif] of [['mezcla', 'normal'], ['test', 'facil'], ['escribir', 'dificil']]) {
+    const x = generarLocal({ textos, tipo: 'examen', perfil, opciones: { numPreguntas: 12, dificultad: dif, tiposPregunta: tp, semilla: 3 } });
+    assert.equal(x.preguntas.length, 12, `${tp}: nº preguntas`);
+    for (const q of x.preguntas) {
+      assert.ok(q.enunciado && q.respuesta_correcta, 'pregunta completa');
+      if (q.tipo === 'opcion_multiple') assert.ok(q.opciones.includes(q.respuesta_correcta));
+      if (tp === 'test') assert.ok(['opcion_multiple', 'verdadero_falso'].includes(q.tipo));
+      if (tp === 'escribir') assert.ok(['rellenar_hueco', 'respuesta_corta'].includes(q.tipo));
+    }
+  }
+});
+test('lee texto de un PDF sin IA', async () => {
+  const { textoPDF } = require('../src/leer');
+  // PDF mínimo con el texto "Hola fracciones"
+  const pdf = Buffer.from('JVBERi0xLjQKMSAwIG9iajw8L1R5cGUvQ2F0YWxvZy9QYWdlcyAyIDAgUj4+ZW5kb2JqCjIgMCBvYmo8PC9UeXBlL1BhZ2VzL0tpZHNbMyAwIFJdL0NvdW50IDE+PmVuZG9iagozIDAgb2JqPDwvVHlwZS9QYWdlL1BhcmVudCAyIDAgUi9NZWRpYUJveFswIDAgMzAwIDE0NF0vQ29udGVudHMgNCAwIFIvUmVzb3VyY2VzPDwvRm9udDw8L0YxIDUgMCBSPj4+Pj4+ZW5kb2JqCjQgMCBvYmo8PC9MZW5ndGggNDQ+PnN0cmVhbQpCVCAvRjEgMTggVGYgMjAgNzAgVGQgKEhvbGEgZnJhY2Npb25lcykgVGogRVQKZW5kc3RyZWFtCmVuZG9iago1IDAgb2JqPDwvVHlwZS9Gb250L1N1YnR5cGUvVHlwZTEvQmFzZUZvbnQvSGVsdmV0aWNhPj5lbmRvYmoKdHJhaWxlcjw8L1Jvb3QgMSAwIFI+Pgo=', 'base64');
+  assert.match(await textoPDF(pdf), /Hola fracciones/);
+});

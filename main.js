@@ -5,7 +5,9 @@ const fs = require('fs');
 const crypto = require('crypto');
 const { Store } = require('./src/store');
 const { fuenteABloques, tipoDeArchivo } = require('./src/extract');
-const { generarMaterial } = require('./src/ai');
+const { generarMaterial, limpiar } = require('./src/ai');
+const { generarLocal } = require('./src/local');
+const leer = require('./src/leer');
 const { exportarPDF, exportarDOCX } = require('./src/export');
 
 const NOMBRE_APP = 'EstudIA · Sello Sergio Moral';
@@ -284,35 +286,71 @@ async function generarYGuardar({ perfil, tipo, bloques, opciones, extra }) {
   });
 }
 
+// Modo «Sin IA (gratis)»: lee los apuntes en el propio ordenador y genera el material.
+async function textosDe(reales) {
+  const textos = [];
+  for (const f of reales) textos.push({ nombre: f.nombre, texto: await leer.textoDeFuente(f) });
+  return textos;
+}
+
+function textoDeMaterial(d) {
+  return [
+    d.titulo,
+    ...(d.secciones || []).map((s) => `${s.titulo}\n${s.texto}\n${(s.puntos_clave || []).join('. ')}.`),
+    ...(d.vocabulario || []).map((v) => `${v.termino} es ${String(v.definicion).replace(/^[A-ZÁÉÍÓÚ]/, (c) => c.toLowerCase())}.`),
+    ...(d.esquema || []).map((e) => `${e.idea}\n${(e.subideas || []).join('. ')}.`),
+    ...(d.preguntas || []).map((q) => String(q.explicacion || '').replace(/^(La frase completa es|El texto dice|Es falso\. Lo correcto, según el texto, es): «|»$/g, '')),
+  ].filter(Boolean).join('\n\n');
+}
+
+async function generarSinIA({ perfil, tipo, reales, opciones, extra, textosExtra = [] }) {
+  const textos = [...await textosDe(reales), ...textosExtra];
+  const datos = limpiar(generarLocal({ textos, tipo, perfil, opciones }));
+  return store.addMaterial({
+    perfilId: perfil.id, tipo, datos, coste: 0, motor: 'local', materia: opciones.materia || '',
+    config: { numPreguntas: opciones.numPreguntas || null, dificultad: opciones.dificultad || null, tiposPregunta: opciones.tiposPregunta || null },
+    ...extra,
+  });
+}
+
 ipcMain.handle('generar', async (_e, { perfilId, tipo, fuentes, opciones }) => {
   exigeEntrada();
   if (estado.muestra) {
     if (!TIPOS_MUESTRA.includes(tipo)) throw new Error('En el modo muestra solo se pueden hacer resúmenes y esquemas. Entra con la clave para usarlo todo.');
-    if (store.demoUsosRestantes(LIMITE_MUESTRA) <= 0) throw new Error('Has gastado los usos de hoy del modo muestra. Entra con la clave para seguir.');
+    if (opciones.motor !== 'local' && store.demoUsosRestantes(LIMITE_MUESTRA) <= 0) throw new Error('Has gastado los usos con IA de hoy del modo muestra. Usa «Sin IA» o entra con la clave.');
   }
   const perfil = store.listPerfiles().find((p) => p.id === perfilId);
   if (!perfil) throw new Error('Elige primero un alumno.');
   if (!fuentes || !fuentes.length) throw new Error('Añade al menos un archivo o página.');
-  const bloques = [];
-  for (const f of fuentes) {
+  const reales = fuentes.map((f) => {
     const real = f.tipo === 'captura-guardada' || f.tipo === 'texto-guardado' ? recuperarFuente(f) : f;
     if (!real) throw new Error(`"${f.nombre}" ya no está guardado. Quítalo de la lista.`);
-    bloques.push(...await fuenteABloques(real));
-  }
-  const mat = await generarYGuardar({
-    perfil, tipo, bloques, opciones,
-    extra: { fuentes: fuentes.map((f) => f.nombre), fuentesGuardadas: persistirFuentes(fuentes) },
+    return real;
   });
+  const extra = { fuentes: fuentes.map((f) => f.nombre), fuentesGuardadas: persistirFuentes(fuentes) };
+  if (opciones.motor === 'local') return generarSinIA({ perfil, tipo, reales, opciones, extra });
+  const bloques = [];
+  for (const real of reales) bloques.push(...await fuenteABloques(real));
+  const mat = await generarYGuardar({ perfil, tipo, bloques, opciones, extra });
   if (estado.muestra) store.demoGastarUso();
   return mat;
 });
 
 // Examen online nuevo, configurado, sobre el mismo tema que un material ya hecho.
-ipcMain.handle('examenOnline', async (_e, { materialId, numPreguntas, dificultad, tiposPregunta }) => {
+ipcMain.handle('examenOnline', async (_e, { materialId, numPreguntas, dificultad, tiposPregunta, motor }) => {
   exigeCompleto(); // el modo muestra no incluye exámenes
   const base = store.getMaterial(materialId);
   if (!base) throw new Error('No encuentro ese material.');
   const perfil = store.listPerfiles().find((p) => p.id === base.perfilId);
+  if (motor === 'local') {
+    const reales = (base.fuentesGuardadas || []).map(recuperarFuente).filter(Boolean);
+    return generarSinIA({
+      perfil, tipo: 'examen', reales,
+      opciones: { materia: base.materia, numPreguntas, dificultad, tiposPregunta, semilla: Date.now() & 0xffff },
+      textosExtra: reales.length ? [] : [{ nombre: base.datos.titulo, texto: textoDeMaterial(base.datos) }],
+      extra: { fuentes: base.fuentes || [], fuentesGuardadas: base.fuentesGuardadas || [], online: true, origen: base.id },
+    });
+  }
   const bloques = [];
   const guardadas = (base.fuentesGuardadas || []).map(recuperarFuente).filter(Boolean);
   for (const f of guardadas) {
@@ -349,13 +387,23 @@ ipcMain.handle('exportar', async (_e, { materialId, formato, color, conSolucione
 // ---------- Arranque ----------
 app.whenReady().then(() => {
   store = new Store(app.getPath('userData'));
+  leer.configurar({ cache: path.join(app.getPath('userData'), 'cache') });
   // Micrófono permitido solo para la propia app (ejercicios de pronunciación).
   session.defaultSession.setPermissionRequestHandler((wc, permiso, cb) => {
     cb(permiso === 'media' && ventana && wc.id === ventana.webContents.id);
   });
   Menu.setApplicationMenu(null);
+  // Comprobación del lector sin IA en la app ya instalada (solo para pruebas).
+  if (process.env.ESTUDIA_AUTOTEST_OCR) {
+    leer.textoDeFuente({ tipo: 'archivo', ruta: process.env.ESTUDIA_AUTOTEST_OCR, nombre: 'prueba' })
+      .then((t) => { console.log('AUTOTEST OCR OK:', t.replace(/\s+/g, ' ').slice(0, 120)); })
+      .catch((e) => { console.log('AUTOTEST OCR FALLO:', e.message); process.exitCode = 1; })
+      .finally(() => app.quit());
+    return;
+  }
   crearVentana();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) crearVentana(); });
 });
 
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+app.on('will-quit', () => { leer.cerrarOCR().catch(() => {}); });

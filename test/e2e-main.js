@@ -50,9 +50,30 @@ app.whenReady().then(async () => {
     console.log('APUNTES TRAS BORRAR 1:', await js(`document.querySelectorAll('.tabla-apuntes li').length`), '| quedan en disco:', fs.readdirSync(path.join(dir, 'fuentes')).length);
     await js(`document.getElementById('mNo').click()`); await wait(200);
     await js(`document.querySelector('#listaMateriales li[data-id]:last-child').click()`); await wait(300);
+    // Modo sin IA: resumen y examen de 12 preguntas desde un archivo de texto
+    await js(`S.fuentes = [{ tipo: 'archivo', ruta: ${JSON.stringify(path.join(__dirname, 'texto-ejemplo.txt'))}, nombre: 'energia.txt' }]; pintarFuentes();
+      document.querySelector('#motor [data-motor=local]').click();`);
+    await js(`document.querySelector('.tipo[data-tipo=resumen]').click()`); await wait(1500);
+    console.log('SIN IA RESUMEN:', await js(`(document.getElementById('genError').innerText || 'OK') + ' | ' + document.getElementById('ultimoCoste').innerText + ' | secciones: ' + document.querySelectorAll('#contenido .seccion').length`));
+    await shot('8-sin-ia-resumen');
+    await js(`document.getElementById('numPreg').value='15'; document.getElementById('numPreg').onchange(); document.querySelector('.tipo[data-tipo=examen]').click()`); await wait(1500);
+    console.log('SIN IA EXAMEN:', await js(`(document.getElementById('genError').innerText || 'OK') + ' | preguntas: ' + document.querySelectorAll('#contenido .pregunta').length`));
+    // Examen online sin IA desde ese material
+    await js(`document.getElementById('btnExamenOnline').click()`); await wait(400);
+    await js(`document.querySelector('#cMotor [data-motor=local]').click(); document.getElementById('cNum').value='20'; document.getElementById('mSi').click()`); await wait(1500);
+    console.log('SIN IA ONLINE:', await js(`document.querySelector('#quizCaja .num') ? document.querySelector('#quizCaja .num').innerText : 'ERROR ' + document.getElementById('modalCaja').innerText`));
+    await shot('9-sin-ia-quiz');
+    await js(`document.getElementById('btnSalirQuiz').click()`); await wait(300);
+    // OCR de una captura con texto
+    const leer = require('../src/leer');
+    const img = (await win.webContents.capturePage({ x: 455, y: 200, width: 780, height: 420 })).toPNG();
+    const t0 = Date.now(); const ocr = await leer.textoImagen(img);
+    console.log('OCR (' + (Date.now() - t0) + ' ms):', ocr.replace(/\s+/g, ' ').slice(0, 160));
+    await js(`document.querySelector('#motor [data-motor=ia]').click()`);
+    await js(`document.querySelector('#listaMateriales li[data-id]:last-child').click()`); await wait(300);
     // Examen online nuevo con la IA simulada: 15 preguntas, difícil
     await js(`document.getElementById('btnExamenOnline').click()`); await wait(400);
-    await js(`document.getElementById('cNum').value='15'; document.getElementById('cDif').value='dificil';`);
+    await js(`document.querySelector('#cMotor [data-motor=ia]').click(); document.getElementById('cNum').value='15'; document.getElementById('cDif').value='dificil';`);
     await shot('3c-config');
     await js(`document.getElementById('mSi').click()`); await wait(2500);
     const n = await js(`document.querySelector('#quizCaja .num').innerText`);

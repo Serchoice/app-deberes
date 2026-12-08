@@ -93,7 +93,7 @@ async function abrirAjustes(primeraVez) {
   S.acceso = await api.acceso.estado();
   const sa = S.acceso.saldo;
   const c = modal(`<h2>⚙ Ajustes (zona de padres)</h2>
-    ${primeraVez ? '<p><b>Último paso:</b> la app usa la inteligencia artificial Claude para leer los apuntes. Pega aquí tu clave de la API.</p>' : ''}
+    ${primeraVez ? '<p><b>Último paso:</b> para el modo <b>Con IA</b> la app usa Claude y necesita tu clave de la API. Si no tienes, déjalo vacío: el modo <b>Sin IA (gratis)</b> funciona sin clave.</p>' : ''}
     <label>Clave de la API de Claude ${aj.apiKey ? `<small>(guardada: ${esc(aj.apiKey)})</small>` : ''}
       <input type="password" id="mApi" placeholder="sk-ant-..."></label>
     <p class="nota">Se consigue en console.anthropic.com → API Keys. Se guarda solo en este ordenador.</p>
@@ -298,7 +298,7 @@ function iconoFuente(f) {
   if (f.tipo === 'texto' || f.tipo === 'texto-guardado') return '📄';
   if (f.tipo === 'captura-guardada') return '🖼️';
   const n = f.nombre.toLowerCase();
-  return n.endsWith('.pdf') ? '📕' : n.endsWith('.docx') ? '📘' : '🖼️';
+  return n.endsWith('.pdf') ? '📕' : n.endsWith('.docx') ? '📘' : n.endsWith('.txt') ? '📄' : '🖼️';
 }
 
 document.querySelectorAll('.tipo').forEach((b) => {
@@ -306,19 +306,23 @@ document.querySelectorAll('.tipo').forEach((b) => {
     $('genError').textContent = '';
     if (!S.fuentes.length) { $('genError').textContent = 'Primero añade tus apuntes (paso 1).'; return; }
     const tipo = b.dataset.tipo;
-    $('cargandoTexto').textContent = { resumen: 'Preparando tu resumen…', esquema: 'Haciendo el esquema…', ejercicios: 'Inventando ejercicios…', examen: 'Preparando el examen…' }[tipo];
+    $('cargandoTexto').textContent = { resumen: 'Preparando tu resumen…', esquema: 'Haciendo el esquema…', ejercicios: 'Inventando ejercicios…', examen: 'Preparando el examen…' }[tipo]
+      + (prefsExamen().motor === 'local' && S.fuentes.some((f) => f.tipo === 'captura' || f.tipo === 'captura-guardada' || /\.(jpe?g|png|webp)$/i.test(f.nombre)) ? ' (leyendo las fotos, tarda un poco)' : '');
     $('cargando').hidden = false;
     try {
       const mat = await api.generar({
         perfilId: S.perfil.id, tipo,
         fuentes: S.fuentes.map(({ miniatura, ...f }) => f),
         opciones: {
+          motor: prefsExamen().motor,
           materia: $('materia').value, indicaciones: $('indicaciones').value.trim(),
           ...(tipo === 'ejercicios' || tipo === 'examen' ? { numPreguntas: Number($('numPreg').value), dificultad: $('dificultad').value, tiposPregunta: prefsExamen().tiposPregunta } : {}),
         },
       });
       S.acceso = await api.acceso.estado(); actualizarModo(); pintarSaldo();
-      if (mat.coste != null) {
+      if (mat.motor === 'local') {
+        $('ultimoCoste').hidden = false; $('ultimoCoste').textContent = 'Hecho sin IA: gratis.';
+      } else if (mat.coste != null) {
         $('ultimoCoste').hidden = false;
         $('ultimoCoste').textContent = `Esto ha costado aprox. ${costeTxt(mat.coste)}${S.acceso.saldo.recargado > 0 ? `. Quedan unos ${dolares(Math.max(0, S.acceso.saldo.restante))}.` : '.'}`;
       }
@@ -338,7 +342,7 @@ async function cargarMateriales() {
   $('listaMateriales').innerHTML = S.materiales.length ? S.materiales.map((m) => {
     const ult = (m.resultados || []).slice(-1)[0];
     return `<li data-id="${m.id}" class="${S.material && S.material.id === m.id ? 'activo' : ''}">${ic[m.tipo] || '📄'} ${esc(m.datos.titulo)}
-      <small>${m.online ? 'Examen online' : Render.NOMBRES[m.tipo] || ''}${m.config && m.config.numPreguntas ? ` (${m.datos.preguntas.length} preg., ${{ facil: 'fácil', normal: 'normal', dificil: 'difícil' }[m.config.dificultad] || 'normal'})` : ''} · ${esc(m.materia || m.datos.materia || '')} · ${new Date(m.creado).toLocaleDateString('es-ES')}${ult ? ` · última nota ${ult.nota}` : ''}${m.coste != null ? ` · ${costeTxt(m.coste)}` : ''}</small></li>`;
+      <small>${m.online ? 'Examen online' : Render.NOMBRES[m.tipo] || ''}${m.config && m.config.numPreguntas ? ` (${m.datos.preguntas.length} preg., ${{ facil: 'fácil', normal: 'normal', dificil: 'difícil' }[m.config.dificultad] || 'normal'})` : ''} · ${esc(m.materia || m.datos.materia || '')} · ${new Date(m.creado).toLocaleDateString('es-ES')}${ult ? ` · última nota ${ult.nota}` : ''}${m.motor === 'local' ? ' · <span class="tag-local">sin IA</span>' : m.coste != null ? ` · ${costeTxt(m.coste)}` : ''}</small></li>`;
   }).join('') : '<li class="nota">Aún no hay materiales.</li>';
   $('listaMateriales').querySelectorAll('li[data-id]').forEach((li) => {
     li.onclick = () => verMaterial(S.materiales.find((m) => m.id === li.dataset.id));
@@ -377,12 +381,24 @@ function alertaSimple(titulo, texto) {
 // ======================= PREFERENCIAS DE EXAMEN =======================
 const PREF_DEF = { numPreguntas: 10, dificultad: 'normal', tiposPregunta: 'mezcla' };
 function prefsExamen() {
-  try { return { ...PREF_DEF, ...JSON.parse(localStorage.getItem('examen:' + S.perfil.id) || '{}') }; } catch (_) { return { ...PREF_DEF }; }
+  const def = { ...PREF_DEF, motor: S.acceso && S.acceso.hayApiKey ? 'ia' : 'local' };
+  try { return { ...def, ...JSON.parse(localStorage.getItem('examen:' + S.perfil.id) || '{}') }; } catch (_) { return def; }
 }
+const NOTA_MOTOR = {
+  ia: 'La IA analiza a fondo los apuntes (también dibujos y tablas) y lo adapta a la edad. Gasta un poco de saldo.',
+  local: 'Gratis y sin Internet. Saca las frases importantes y hace preguntas de huecos, test y verdadero/falso. Más sencillo que con IA.',
+};
+function pintarMotor() {
+  const m = prefsExamen().motor;
+  document.querySelectorAll('#motor button').forEach((b) => b.classList.toggle('activo', b.dataset.motor === m));
+  $('motorNota').textContent = NOTA_MOTOR[m];
+}
+document.querySelectorAll('#motor button').forEach((b) => { b.onclick = () => { guardarPrefs({ motor: b.dataset.motor }); pintarMotor(); }; });
 function guardarPrefs(p) { localStorage.setItem('examen:' + S.perfil.id, JSON.stringify({ ...prefsExamen(), ...p })); }
 function pintarPrefs() {
   const p = prefsExamen();
   $('numPreg').value = String(p.numPreguntas); $('dificultad').value = p.dificultad;
+  pintarMotor();
 }
 $('numPreg').onchange = () => guardarPrefs({ numPreguntas: Number($('numPreg').value) });
 $('dificultad').onchange = () => guardarPrefs({ dificultad: $('dificultad').value });
@@ -452,9 +468,11 @@ $('btnExamenOnline').onclick = () => {
   const sinSaldo = S.acceso.saldo && S.acceso.saldo.recargado > 0 && S.acceso.saldo.restante <= 0;
   const c = modal(`<h2>🎯 Configurar el examen</h2>
     <p>Tema: <b>${esc(m.datos.titulo)}</b></p>
-    <label><input type="radio" name="origen" value="nuevas" checked> Preguntas nuevas hechas por la IA <small>(aprox. 0,05–0,20 $)</small></label>
+    <label><input type="radio" name="origen" value="nuevas" checked> Preguntas nuevas</label>
     <label><input type="radio" name="origen" value="existentes" ${existentes ? '' : 'disabled'}> Usar las ${existentes} preguntas que ya tiene este material <small>(gratis)</small></label>
     <div id="cfgNuevas" style="margin-top:10px">
+      <div class="motor" id="cMotor"><button data-motor="ia">🤖 Con IA <small>(aprox. 0,05–0,20 $)</small></button><button data-motor="local">🆓 Sin IA (gratis)</button></div>
+      <p class="nota" id="cMotorNota"></p>
       <div class="fila">
         <label style="flex:1">Nº de preguntas${sel('cNum', [5, 10, 15, 20, 25, 30].map((n) => [n, n]), p.numPreguntas)}</label>
         <label style="flex:1">Dificultad${sel('cDif', [['facil', 'Fácil'], ['normal', 'Normal'], ['dificil', 'Difícil']], p.dificultad)}</label>
@@ -465,13 +483,20 @@ $('btnExamenOnline').onclick = () => {
     <label><input type="checkbox" id="cDesordenar" checked> Desordenar las preguntas</label>
     <p class="error" id="mErr"></p>
     <div class="acciones"><button class="btn sec" id="mNo">Cancelar</button><button class="btn verde" id="mSi">¡Empezar!</button></div>`);
+  let motor = p.motor;
+  const pintaM = () => {
+    c.querySelectorAll('#cMotor button').forEach((b) => b.classList.toggle('activo', b.dataset.motor === motor));
+    c.querySelector('#cMotorNota').textContent = NOTA_MOTOR[motor];
+  };
+  c.querySelectorAll('#cMotor button').forEach((b) => { b.onclick = () => { motor = b.dataset.motor; pintaM(); }; });
+  pintaM();
   const actualizar = () => { c.querySelector('#cfgNuevas').hidden = c.querySelector('input[name=origen]:checked').value !== 'nuevas'; };
   c.querySelectorAll('input[name=origen]').forEach((r) => { r.onchange = actualizar; });
   c.querySelector('#mNo').onclick = cerrarModal;
   c.querySelector('#mSi').onclick = async () => {
     const desordenar = c.querySelector('#cDesordenar').checked;
     if (c.querySelector('input[name=origen]:checked').value === 'existentes') { cerrarModal(); empezarQuiz(m.datos.preguntas, desordenar); return; }
-    const cfg = { numPreguntas: Number(c.querySelector('#cNum').value), dificultad: c.querySelector('#cDif').value, tiposPregunta: c.querySelector('#cTipos').value };
+    const cfg = { numPreguntas: Number(c.querySelector('#cNum').value), dificultad: c.querySelector('#cDif').value, tiposPregunta: c.querySelector('#cTipos').value, motor };
     guardarPrefs(cfg); pintarPrefs();
     cerrarModal();
     $('cargandoTexto').textContent = `Preparando ${cfg.numPreguntas} preguntas…`;
