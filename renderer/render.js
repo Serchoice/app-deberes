@@ -16,8 +16,32 @@
 
   const NOMBRES = { resumen: 'Resumen', esquema: 'Esquema', ejercicios: 'Hoja de ejercicios', examen: 'Examen' };
 
+  const ETIQ_JUEGO = { unir: '🔗 Unir', sopa_letras: '🔎 Sopa de letras', completar_palabra: '🔤 Completa la palabra', ordenar_frase: '🧩 Ordena la frase' };
+
+  function juegoHTML(p) {
+    if (p.tipo === 'unir') {
+      const orden = p.ordenDerecha || p.pares.map((_, j) => j);
+      return `<table class="unir">${p.pares.map((par, j) => `<tr><td class="izq">${j + 1}. ${esc(par.izquierda)}</td><td class="punto">●</td><td class="hueco-unir"></td>
+        <td class="punto">●</td><td class="der">${String.fromCharCode(97 + j)}) ${esc(p.pares[orden[j]].derecha)}</td></tr>`).join('')}</table>`;
+    }
+    if (p.tipo === 'sopa_letras' && p.cuadricula) {
+      return `<div class="sopa-caja"><table class="sopa">${p.cuadricula.map((f) => `<tr>${[...f].map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</table>
+        <ul class="sopa-lista">${(p.palabras || []).map((w) => `<li><span class="casilla"></span> ${esc(w)}</li>`).join('')}</ul></div>`;
+    }
+    if (p.tipo === 'completar_palabra' && p.mascara) {
+      return `<div class="mascara">${[...p.mascara].map((c) => (c === '_' ? '<span class="letra-hueco"></span>' : `<span class="letra">${esc(c)}</span>`)).join('')}</div>`;
+    }
+    if (p.tipo === 'ordenar_frase' && p.desordenadas) {
+      return `<div class="fichas">${p.desordenadas.map((w) => `<span class="ficha">${esc(w)}</span>`).join('')}</div><div class="lineas"><div></div></div>`;
+    }
+    return '';
+  }
+
   function preguntaHTML(p, i, conHueco) {
     let cuerpo = '';
+    if (ETIQ_JUEGO[p.tipo]) {
+      return `<li class="pregunta juego"><div class="enun"><span class="etiq-juego">${ETIQ_JUEGO[p.tipo]}</span> ${esc(p.enunciado)}</div>${juegoHTML(p)}</li>`;
+    }
     if (p.tipo === 'opcion_multiple' || p.tipo === 'verdadero_falso') {
       cuerpo = `<ul class="opciones">${(p.opciones || []).map((o, j) =>
         `<li><span class="casilla"></span> ${String.fromCharCode(97 + j)}) ${esc(o)}</li>`).join('')}</ul>`;
@@ -97,6 +121,20 @@
     .casilla { display: inline-block; width: 11px; height: 11px; border: 1.5px solid #333; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
     .lineas { width: 95%; } .lineas div { border-bottom: 1px dotted #777; height: 22px; }
     .soluciones { page-break-before: always; font-size: 10.5pt; }
+    .etiq-juego { display: inline-block; background: #fff0d9; color: #b45a00; border-radius: 4px; padding: 0 5px; font-size: 9pt; margin-right: 4px; }
+    table.unir { border-collapse: collapse; margin: 6px 0 4px 8px; width: 96%; }
+    table.unir td { padding: 5px 4px; vertical-align: middle; }
+    table.unir .izq { width: 32%; font-weight: 600; } table.unir .der { width: 48%; }
+    table.unir .punto { width: 12px; color: #2457c5; font-size: 13pt; } table.unir .hueco-unir { width: 12%; }
+    .sopa-caja { display: flex; gap: 18px; align-items: flex-start; margin: 6px 0 0 8px; }
+    table.sopa { border-collapse: collapse; font-family: Consolas, "Courier New", monospace; font-size: 13pt; font-weight: 700; }
+    table.sopa td { width: 22px; height: 22px; text-align: center; border: 1px solid #b9c6e6; }
+    .sopa-lista { list-style: none; padding: 0; margin: 0; columns: 1; font-weight: 600; }
+    .sopa-lista li { margin-bottom: 4px; }
+    .mascara { margin: 8px 0 0 10px; display: flex; gap: 5px; }
+    .mascara .letra, .mascara .letra-hueco { display: inline-block; width: 22px; height: 28px; text-align: center; font-size: 15pt; font-weight: 700; border-bottom: 2px solid #2457c5; }
+    .fichas { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 4px 8px; }
+    .ficha { border: 1.5px solid #2457c5; border-radius: 6px; padding: 2px 8px; font-weight: 600; }
     .consejo { margin-top: 14px; padding: 8px 12px; border: 2px dashed #1b7a4b; border-radius: 8px; }
     .muestra { position: fixed; top: 45%; left: 10%; font-size: 60pt; color: rgba(200,0,0,.15); transform: rotate(-30deg); }
     .pie { position: fixed; bottom: -10mm; left: 0; right: 0; font-size: 8pt; color: #777; text-align: center; }

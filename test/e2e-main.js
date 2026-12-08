@@ -21,6 +21,12 @@ require('../main.js');
 app.on('web-contents-created', (_e, wc) => wc.on('console-message', (ev) => console.log('RENDERER:', ev.message || ev)));
 const out = process.env.OUT || os.tmpdir();
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+async function exportarPDFJuegos(m) {
+  const { exportarPDF, exportarDOCX } = require('../src/export');
+  await exportarPDF(BrowserWindow, m, { color: true, conSoluciones: true, alumno: 'Lucía' }, path.join(out, 'juegos.pdf'));
+  await exportarDOCX(m, { color: true }, path.join(out, 'juegos.docx'));
+  console.log('PDF JUEGOS OK');
+}
 app.whenReady().then(async () => {
   await mockListo;
   await wait(1500);
@@ -64,6 +70,32 @@ app.whenReady().then(async () => {
     console.log('SIN IA ONLINE:', await js(`document.querySelector('#quizCaja .num') ? document.querySelector('#quizCaja .num').innerText : 'ERROR ' + document.getElementById('modalCaja').innerText`));
     await shot('9-sin-ia-quiz');
     await js(`document.getElementById('btnSalirQuiz').click()`); await wait(300);
+    // Juegos: examen online sin IA solo con juegos, resuelto bien
+    await js(`document.querySelector('#listaMateriales li[data-id]').click()`); await wait(300);
+    await js(`document.getElementById('btnExamenOnline').click()`); await wait(400);
+    await js(`document.querySelector('#cMotor [data-motor=local]').click(); document.getElementById('cNum').value='5'; document.getElementById('cTipos').value='juegos'; document.getElementById('cDesordenar').checked=false; document.getElementById('mSi').click()`); await wait(1500);
+    const vistos = new Set();
+    for (let k = 0; k < 6; k++) {
+      const tipo = await js(`Q.preguntas[Q.i] && Q.preguntas[Q.i].tipo`);
+      if (!tipo) break;
+      if (!vistos.has(tipo)) { vistos.add(tipo); }
+      await js(`(async () => {
+        const p = Q.preguntas[Q.i];
+        const click = (el) => el && el.click();
+        if (p.tipo === 'unir') { p.pares.forEach((_, j) => { click(document.querySelector('[data-l="' + j + '"]')); click(document.querySelector('[data-r="' + j + '"]')); }); }
+        if (p.tipo === 'sopa_letras') { for (const u of p.ubicaciones) { click(document.querySelector('td[data-y="' + u.y + '"][data-x="' + u.x + '"]')); click(document.querySelector('td[data-y="' + (u.y + u.dy * (u.palabra.length - 1)) + '"][data-x="' + (u.x + u.dx * (u.palabra.length - 1)) + '"]')); } }
+        if (p.tipo === 'ordenar_frase') { const usados = new Set(); for (const w of p.respuesta_correcta.split(' ')) { const b = [...document.querySelectorAll('#qFichas [data-j]')].find((x) => !usados.has(x.dataset.j) && x.textContent === w); usados.add(b.dataset.j); b.click(); } }
+        if (p.tipo === 'completar_palabra') { document.getElementById('qResp').value = p.respuesta_correcta; }
+      })()`);
+      await wait(300);
+      if (!vistos.has('shot-' + tipo)) { vistos.add('shot-' + tipo); await shot('juego-' + tipo); }
+      await js(`(document.getElementById('qComprobarJuego') || document.getElementById('qComprobar') || {click(){}}).click()`); await wait(300);
+      await js(`document.getElementById('qSiguiente').click()`); await wait(400);
+    }
+    console.log('JUEGOS:', [...vistos].filter((v) => !v.startsWith('shot')).join(', '), '|', (await js(`document.getElementById('quizCaja').innerText`)).replace(/\s+/g, ' ').slice(0, 40));
+    await js(`document.getElementById('qVolver').click()`); await wait(500);
+    const fxj = { tipo: 'ejercicios', datos: await js(`S.materiales[0].datos`) };
+    await exportarPDFJuegos(fxj);
     // OCR de una captura con texto
     const leer = require('../src/leer');
     const img = (await win.webContents.capturePage({ x: 455, y: 200, width: 780, height: 420 })).toPNG();

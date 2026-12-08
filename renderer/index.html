@@ -55,10 +55,11 @@
         <div class="fila">
           <button class="btn" id="btnArchivos">📎 PDF, Word o fotos</button>
           <button class="btn" id="btnAula">🌐 Libros del Aula Virtual</button>
-          <button class="btn sec" id="btnApuntes">🗂 Mis apuntes guardados</button>
+          <button class="btn sec" id="btnApuntes">🗂 Elegir de mis apuntes</button>
         </div>
         <ul id="listaFuentes" class="fuentes"></ul>
         <p class="nota" id="sinFuentes">Todavía no has añadido nada.</p>
+        <p class="nota" id="notaFuentes" hidden>Solo se usan los apuntes marcados ✔.</p>
       </div>
       <div class="tarjeta">
         <h2>2. ¿Qué quieres preparar?</h2>
@@ -86,6 +87,8 @@
             <option value="facil">Fácil</option><option value="normal" selected>Normal</option><option value="dificil">Difícil</option></select></label>
         </div>
         <p class="nota" style="margin-top:-6px">El nº de preguntas y la dificultad se usan en Ejercicios y Examen.</p>
+        <label class="opcion-check"><input type="checkbox" id="optInfantil"> 🧒 Explicación fácil para niños <small>(resumen y esquema: sin palabras técnicas, aunque ocupe más)</small></label>
+        <label class="opcion-check"><input type="checkbox" id="optJuegos"> 🎲 Incluir juegos <small>(unir, completar palabras, ordenar frases, sopa de letras)</small></label>
         <div class="tipos">
           <button class="tipo" data-tipo="resumen">📘<b>Resumen</b></button>
           <button class="tipo" data-tipo="esquema">🧭<b>Esquema</b></button>

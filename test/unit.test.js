@@ -36,7 +36,9 @@ test('limpiar corrige opción correcta', () => {
   assert.equal(d.preguntas[0].respuesta_correcta, 'Árbol');
   assert.match(peticion('ejercicios', {}, { materia: 'Inglés' }), /pronunciacion/);
 });
-test('exporta Word', async () => {
+test('exporta Word (con juegos)', async () => {
+  const { prepararJuegos } = require('../src/juegos');
+  fx.datos.preguntas = fx.datos.preguntas.concat(prepararJuegos([{ tipo: 'sopa_letras', enunciado: 'Busca', palabras: ['sol', 'agua', 'viento'] }, { tipo: 'unir', enunciado: 'Une', pares: [{ izquierda: 'a', derecha: '1' }, { izquierda: 'b', derecha: '2' }, { izquierda: 'c', derecha: '3' }] }]));
   const f = path.join(os.tmpdir(), 'x.docx');
   await exportarDOCX(fx, { color: true, conSoluciones: true, alumno: 'Lucía' }, f);
   assert.ok(fs.statSync(f).size > 3000);
@@ -91,4 +93,37 @@ test('lee texto de un PDF sin IA', async () => {
   // PDF mínimo con el texto "Hola fracciones"
   const pdf = Buffer.from('JVBERi0xLjQKMSAwIG9iajw8L1R5cGUvQ2F0YWxvZy9QYWdlcyAyIDAgUj4+ZW5kb2JqCjIgMCBvYmo8PC9UeXBlL1BhZ2VzL0tpZHNbMyAwIFJdL0NvdW50IDE+PmVuZG9iagozIDAgb2JqPDwvVHlwZS9QYWdlL1BhcmVudCAyIDAgUi9NZWRpYUJveFswIDAgMzAwIDE0NF0vQ29udGVudHMgNCAwIFIvUmVzb3VyY2VzPDwvRm9udDw8L0YxIDUgMCBSPj4+Pj4+ZW5kb2JqCjQgMCBvYmo8PC9MZW5ndGggNDQ+PnN0cmVhbQpCVCAvRjEgMTggVGYgMjAgNzAgVGQgKEhvbGEgZnJhY2Npb25lcykgVGogRVQKZW5kc3RyZWFtCmVuZG9iago1IDAgb2JqPDwvVHlwZS9Gb250L1N1YnR5cGUvVHlwZTEvQmFzZUZvbnQvSGVsdmV0aWNhPj5lbmRvYmoKdHJhaWxlcjw8L1Jvb3QgMSAwIFI+Pgo=', 'base64');
   assert.match(await textoPDF(pdf), /Hola fracciones/);
+});
+test('juegos: sopa de letras, unir, completar y ordenar', () => {
+  const { prepararJuegos } = require('../src/juegos');
+  const qs = prepararJuegos([
+    { tipo: 'sopa_letras', enunciado: 'Busca', palabras: ['energía', 'Sol', 'viento', 'agua', 'carbón'], respuesta_correcta: '' },
+    { tipo: 'unir', enunciado: 'Une', pares: [{ izquierda: 'a', derecha: '1' }, { izquierda: 'b', derecha: '2' }, { izquierda: 'c', derecha: '3' }], respuesta_correcta: '' },
+    { tipo: 'completar_palabra', enunciado: 'x', respuesta_correcta: 'renovable' },
+    { tipo: 'ordenar_frase', enunciado: 'x', respuesta_correcta: 'El Sol da luz y calor' },
+    { tipo: 'unir', enunciado: 'mal', pares: [{ izquierda: 'a', derecha: '1' }], respuesta_correcta: '' },
+  ], { semilla: 9 });
+  assert.equal(qs.length, 4, 'el unir con 1 pareja se descarta');
+  const sopa = qs[0];
+  assert.deepEqual(sopa.palabras.sort(), ['AGUA', 'CARBON', 'ENERGIA', 'SOL', 'VIENTO']);
+  for (const u of sopa.ubicaciones) {
+    const leida = [...u.palabra].map((_, i) => sopa.cuadricula[u.y + u.dy * i][u.x + u.dx * i]).join('');
+    assert.equal(leida, u.palabra);
+  }
+  assert.notDeepEqual(qs[1].ordenDerecha, [0, 1, 2]);
+  assert.equal(qs[2].mascara.length, 9); assert.ok(qs[2].mascara.includes('_')); assert.equal(qs[2].mascara[0], 'r');
+  assert.notEqual(qs[3].desordenadas.join(' '), qs[3].respuesta_correcta);
+  const html = Render.materialHTML({ tipo: 'ejercicios', datos: { titulo: 't', preguntas: qs } }, { conSoluciones: true });
+  assert.match(html, /table class="sopa"/); assert.match(html, /table class="unir"/); assert.match(html, /letra-hueco/); assert.match(html, /class="ficha"/);
+});
+test('modo sin IA con juegos y explicación infantil', () => {
+  const { generarLocal, simplificar } = require('../src/local');
+  const texto = fs.readFileSync(path.join(__dirname, 'texto-ejemplo.txt'), 'utf8');
+  const x = generarLocal({ textos: [{ nombre: 'e', texto }], tipo: 'ejercicios', perfil: { edad: 10 }, opciones: { numPreguntas: 12, juegos: true, semilla: 4 } });
+  const tipos = new Set(x.preguntas.map((q) => q.tipo));
+  assert.ok(['unir', 'sopa_letras', 'completar_palabra', 'ordenar_frase'].some((t) => tipos.has(t)));
+  assert.equal(x.preguntas.length, 12);
+  const solo = generarLocal({ textos: [{ nombre: 'e', texto }], tipo: 'examen', perfil: { edad: 10 }, opciones: { numPreguntas: 5, tiposPregunta: 'juegos', semilla: 4 } });
+  assert.ok(solo.preguntas.every((q) => ['unir', 'sopa_letras', 'completar_palabra', 'ordenar_frase'].includes(q.tipo)));
+  assert.equal(simplificar('La materia se denomina sólida.'), 'La materia se llama sólida.');
 });

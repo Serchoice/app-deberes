@@ -289,9 +289,12 @@ async function abrirApuntes() {
 api.onFuente((f) => { S.fuentes.push(f); pintarFuentes(); });
 
 function pintarFuentes() {
-  $('listaFuentes').innerHTML = S.fuentes.map((f, i) => `<li>${f.miniatura ? `<img src="${f.miniatura}">` : iconoFuente(f)}
-    <span title="${esc(f.nombre)}">${esc(f.nombre)}</span><button data-quitar="${i}" title="Quitar">✖</button></li>`).join('');
+  $('listaFuentes').innerHTML = S.fuentes.map((f, i) => `<li class="${f.apagada ? 'apagada' : ''}"><input type="checkbox" data-usar="${i}" ${f.apagada ? '' : 'checked'} title="Usar este apunte">
+    ${f.miniatura ? `<img src="${f.miniatura}">` : iconoFuente(f)}
+    <span title="${esc(f.nombre)}">${esc(f.nombre)}</span><button data-quitar="${i}" title="Quitar de la lista">✖</button></li>`).join('');
   $('sinFuentes').hidden = S.fuentes.length > 0;
+  $('notaFuentes').hidden = S.fuentes.length < 2;
+  $('listaFuentes').querySelectorAll('[data-usar]').forEach((c) => { c.onchange = () => { S.fuentes[Number(c.dataset.usar)].apagada = !c.checked; pintarFuentes(); }; });
   $('listaFuentes').querySelectorAll('[data-quitar]').forEach((b) => { b.onclick = () => { S.fuentes.splice(Number(b.dataset.quitar), 1); pintarFuentes(); }; });
 }
 function iconoFuente(f) {
@@ -304,17 +307,19 @@ function iconoFuente(f) {
 document.querySelectorAll('.tipo').forEach((b) => {
   b.onclick = async () => {
     $('genError').textContent = '';
-    if (!S.fuentes.length) { $('genError').textContent = 'Primero añade tus apuntes (paso 1).'; return; }
+    const usadas = S.fuentes.filter((f) => !f.apagada);
+    if (!usadas.length) { $('genError').textContent = S.fuentes.length ? 'Marca ✔ al menos un apunte de la lista.' : 'Primero añade tus apuntes (paso 1).'; return; }
     const tipo = b.dataset.tipo;
     $('cargandoTexto').textContent = { resumen: 'Preparando tu resumen…', esquema: 'Haciendo el esquema…', ejercicios: 'Inventando ejercicios…', examen: 'Preparando el examen…' }[tipo]
-      + (prefsExamen().motor === 'local' && S.fuentes.some((f) => f.tipo === 'captura' || f.tipo === 'captura-guardada' || /\.(jpe?g|png|webp)$/i.test(f.nombre)) ? ' (leyendo las fotos, tarda un poco)' : '');
+      + (prefsExamen().motor === 'local' && usadas.some((f) => f.tipo === 'captura' || f.tipo === 'captura-guardada' || /\.(jpe?g|png|webp)$/i.test(f.nombre)) ? ' (leyendo las fotos, tarda un poco)' : '');
     $('cargando').hidden = false;
     try {
       const mat = await api.generar({
         perfilId: S.perfil.id, tipo,
-        fuentes: S.fuentes.map(({ miniatura, ...f }) => f),
+        fuentes: usadas.map(({ miniatura, apagada, ...f }) => f),
         opciones: {
           motor: prefsExamen().motor,
+          infantil: $('optInfantil').checked, juegos: $('optJuegos').checked,
           materia: $('materia').value, indicaciones: $('indicaciones').value.trim(),
           ...(tipo === 'ejercicios' || tipo === 'examen' ? { numPreguntas: Number($('numPreg').value), dificultad: $('dificultad').value, tiposPregunta: prefsExamen().tiposPregunta } : {}),
         },
@@ -381,7 +386,8 @@ function alertaSimple(titulo, texto) {
 // ======================= PREFERENCIAS DE EXAMEN =======================
 const PREF_DEF = { numPreguntas: 10, dificultad: 'normal', tiposPregunta: 'mezcla' };
 function prefsExamen() {
-  const def = { ...PREF_DEF, motor: S.acceso && S.acceso.hayApiKey ? 'ia' : 'local' };
+  const peque = S.perfil && S.perfil.tema === 'infantil';
+  const def = { ...PREF_DEF, motor: S.acceso && S.acceso.hayApiKey ? 'ia' : 'local', infantil: peque, juegos: peque };
   try { return { ...def, ...JSON.parse(localStorage.getItem('examen:' + S.perfil.id) || '{}') }; } catch (_) { return def; }
 }
 const NOTA_MOTOR = {
@@ -398,10 +404,13 @@ function guardarPrefs(p) { localStorage.setItem('examen:' + S.perfil.id, JSON.st
 function pintarPrefs() {
   const p = prefsExamen();
   $('numPreg').value = String(p.numPreguntas); $('dificultad').value = p.dificultad;
+  $('optInfantil').checked = !!p.infantil; $('optJuegos').checked = !!p.juegos;
   pintarMotor();
 }
 $('numPreg').onchange = () => guardarPrefs({ numPreguntas: Number($('numPreg').value) });
 $('dificultad').onchange = () => guardarPrefs({ dificultad: $('dificultad').value });
+$('optInfantil').onchange = () => guardarPrefs({ infantil: $('optInfantil').checked });
+$('optJuegos').onchange = () => guardarPrefs({ juegos: $('optJuegos').checked });
 
 // ======================= DESCANSOS =======================
 function iniciarDescanso() {
@@ -476,8 +485,9 @@ $('btnExamenOnline').onclick = () => {
       <div class="fila">
         <label style="flex:1">Nº de preguntas${sel('cNum', [5, 10, 15, 20, 25, 30].map((n) => [n, n]), p.numPreguntas)}</label>
         <label style="flex:1">Dificultad${sel('cDif', [['facil', 'Fácil'], ['normal', 'Normal'], ['dificil', 'Difícil']], p.dificultad)}</label>
-        <label style="flex:1.4">Tipo de preguntas${sel('cTipos', [['mezcla', 'Mezcla'], ['test', 'Solo tipo test'], ['escribir', 'Solo escribir la respuesta']], p.tiposPregunta)}</label>
+        <label style="flex:1.4">Tipo de preguntas${sel('cTipos', [['mezcla', 'Mezcla'], ['test', 'Solo tipo test'], ['escribir', 'Solo escribir la respuesta'], ['juegos', 'Solo juegos']], p.tiposPregunta)}</label>
       </div>
+      <label><input type="checkbox" id="cJuegos" ${p.juegos ? 'checked' : ''}> 🎲 Incluir juegos (unir, completar palabras, ordenar frases, sopa de letras)</label>
       ${sinSaldo ? '<p class="aviso-saldo">Según la estimación no queda saldo; puede fallar.</p>' : ''}
     </div>
     <label><input type="checkbox" id="cDesordenar" checked> Desordenar las preguntas</label>
@@ -496,7 +506,7 @@ $('btnExamenOnline').onclick = () => {
   c.querySelector('#mSi').onclick = async () => {
     const desordenar = c.querySelector('#cDesordenar').checked;
     if (c.querySelector('input[name=origen]:checked').value === 'existentes') { cerrarModal(); empezarQuiz(m.datos.preguntas, desordenar); return; }
-    const cfg = { numPreguntas: Number(c.querySelector('#cNum').value), dificultad: c.querySelector('#cDif').value, tiposPregunta: c.querySelector('#cTipos').value, motor };
+    const cfg = { numPreguntas: Number(c.querySelector('#cNum').value), dificultad: c.querySelector('#cDif').value, tiposPregunta: c.querySelector('#cTipos').value, motor, juegos: c.querySelector('#cJuegos').checked };
     guardarPrefs(cfg); pintarPrefs();
     cerrarModal();
     $('cargandoTexto').textContent = `Preparando ${cfg.numPreguntas} preguntas…`;
@@ -516,13 +526,30 @@ $('btnExamenOnline').onclick = () => {
 $('btnSalirQuiz').onclick = () => { speechSynthesis.cancel(); mostrar('principal'); };
 
 function pintarPregunta() {
-  Q.intento = 0;
+  Q.intento = 0; Q.terminada = false;
   const p = Q.preguntas[Q.i];
   $('quizProgreso').firstElementChild.style.width = `${(Q.i / Q.preguntas.length) * 100}%`;
   const caja = $('quizCaja');
   let cuerpo = '';
   if (p.tipo === 'opcion_multiple' || p.tipo === 'verdadero_falso') {
     cuerpo = p.opciones.map((o, j) => `<button class="opcion" data-op="${j}">${String.fromCharCode(65 + j)}) ${esc(o)}</button>`).join('');
+  } else if (p.tipo === 'unir' && p.pares && p.pares.length) {
+    const orden = p.ordenDerecha || p.pares.map((_, j) => j);
+    cuerpo = `<div class="juego-zona unir-zona" id="qUnir"><svg class="lineas-unir"></svg>
+      <div class="col-unir">${p.pares.map((par, j) => `<button class="pieza" data-l="${j}">${esc(par.izquierda)}</button>`).join('')}</div>
+      <div class="col-unir">${orden.map((o) => `<button class="pieza" data-r="${o}">${esc(p.pares[o].derecha)}</button>`).join('')}</div></div>
+      <button class="btn" id="qComprobarJuego" disabled>Comprobar</button>`;
+  } else if (p.tipo === 'sopa_letras' && p.cuadricula) {
+    cuerpo = `<div class="juego-zona sopa-zona"><table class="sopa" id="qSopa">${p.cuadricula.map((f, y) => `<tr>${[...f].map((c, x) => `<td data-y="${y}" data-x="${x}">${esc(c)}</td>`).join('')}</tr>`).join('')}</table>
+      <div><p class="nota">Pulsa la primera letra y luego la última de cada palabra.</p><ul class="sopa-lista" id="qSopaLista">${p.palabras.map((w) => `<li data-w="${esc(w)}">${esc(w)}</li>`).join('')}</ul>
+      <button class="btn sec" id="qRendirse">🏳️ Me rindo</button></div></div>`;
+  } else if (p.tipo === 'completar_palabra' && p.mascara) {
+    cuerpo = `<div class="mascara grande">${[...p.mascara].map((c) => (c === '_' ? '<span class="letra-hueco">?</span>' : `<span class="letra">${esc(c)}</span>`)).join('')}</div>
+      <input class="resp" id="qResp" placeholder="Escribe la palabra completa" autocomplete="off"><button class="btn" id="qComprobar">Comprobar</button>`;
+  } else if (p.tipo === 'ordenar_frase' && p.desordenadas) {
+    cuerpo = `<div class="juego-zona"><div class="frase-montada" id="qMontada"><span class="nota">Pulsa las palabras en orden…</span></div>
+      <div class="fichas-quiz" id="qFichas">${p.desordenadas.map((w, j) => `<button class="pieza" data-j="${j}">${esc(w)}</button>`).join('')}</div></div>
+      <button class="btn" id="qComprobarJuego" disabled>Comprobar</button>`;
   } else if (p.tipo === 'pronunciacion') {
     cuerpo = `<div class="frase-en">“${esc(p.enunciado)}”</div><p style="text-align:center" class="pista">${esc(p.pista || '')}</p>
       <div class="fila" style="justify-content:center"><button class="btn" id="qOir">🔊 Escuchar</button>
@@ -547,14 +574,18 @@ function pintarPregunta() {
     $('qResp').focus();
   }
   if (p.tipo === 'pronunciacion') prepararPronunciacion(p);
+  if (p.tipo === 'unir' && $('qUnir')) prepararUnir(p);
+  if (p.tipo === 'sopa_letras' && $('qSopa')) prepararSopa(p);
+  if (p.tipo === 'ordenar_frase' && $('qFichas')) prepararOrdenar(p);
   $('qPista').onclick = () => { $('qFeedback').innerHTML = `<div class="feedback info pista">💡 ${esc(p.pista)}</div>`; };
   $('qSiguiente').onclick = () => { Q.i += 1; if (Q.i < Q.preguntas.length) pintarPregunta(); else final(); };
 }
 
-function responder(p, resp, boton) {
+function responder(p, resp, boton, ganchos = {}) {
   const fb = $('qFeedback');
   Q.intento += 1;
-  if (esCorrecta(p, resp)) {
+  const ok = ganchos.ok !== undefined ? ganchos.ok : esCorrecta(p, resp);
+  if (ok) {
     Sonidos.acierto();
     const pts = Q.intento === 1 ? 1 : 0.5;
     Q.puntos += pts; Q.detalle.push({ ok: true, intento: Q.intento });
@@ -565,25 +596,122 @@ function responder(p, resp, boton) {
   } else if (Q.intento < 2) {
     Sonidos.fallo();
     if (boton) { boton.classList.add('mal'); boton.disabled = true; }
-    fb.innerHTML = `<div class="feedback mal">Casi… ¡Tienes una segunda oportunidad! 💪</div>${p.pista ? `<div class="feedback info pista">💡 ${esc(p.pista)}</div>` : ''}`;
+    fb.innerHTML = `<div class="feedback mal">${ganchos.textoFallo || 'Casi…'} ¡Tienes una segunda oportunidad! 💪</div>${p.pista ? `<div class="feedback info pista">💡 ${esc(p.pista)}</div>` : ''}`;
     if ($('qResp')) { $('qResp').select(); }
+    if (ganchos.fallo1) ganchos.fallo1();
   } else {
+    if (ganchos.fallo2) ganchos.fallo2();
     Sonidos.fallo();
     if (boton) boton.classList.add('mal');
     document.querySelectorAll('.opcion').forEach((b) => { if (p.opciones[Number(b.dataset.op)] === p.respuesta_correcta) b.classList.add('bien'); });
     Q.detalle.push({ ok: false });
-    fb.innerHTML = `<div class="feedback mal">La respuesta correcta es: <b>${esc(p.respuesta_correcta)}</b></div>
+    fb.innerHTML = `<div class="feedback mal">${ganchos.textoSolucion || `La respuesta correcta es: <b>${esc(p.respuesta_correcta)}</b>`}</div>
       <div class="feedback info"><b>¿Por qué?</b> ${esc(p.explicacion || '')}</div>`;
     terminarPregunta();
   }
 }
 function terminarPregunta() {
-  document.querySelectorAll('.opcion').forEach((b) => { b.disabled = true; });
+  document.querySelectorAll('.opcion, .juego-zona button').forEach((b) => { b.disabled = true; });
   if ($('qComprobar')) { $('qComprobar').disabled = true; $('qResp').disabled = true; }
   $('qPista').hidden = true;
   $('qSiguiente').hidden = false;
   $('qSiguiente').textContent = Q.i + 1 < Q.preguntas.length ? 'Siguiente ➜' : 'Ver mi nota 🏁';
   $('qSiguiente').focus();
+}
+
+// ---- Juegos ----
+const COLORES = ['#e6194b', '#3cb44b', '#4363d8', '#f58231', '#911eb4', '#008080', '#9a6324'];
+
+function prepararUnir(p) {
+  const zona = $('qUnir'); const svg = zona.querySelector('svg');
+  const uniones = new Map(); // izquierda -> derecha (índice original)
+  let sel = null;
+  const btnL = (j) => zona.querySelector(`[data-l="${j}"]`);
+  const btnR = (o) => zona.querySelector(`[data-r="${o}"]`);
+  const dibujar = (estado = {}) => {
+    const caja = zona.getBoundingClientRect();
+    svg.setAttribute('width', caja.width); svg.setAttribute('height', caja.height);
+    svg.innerHTML = [...uniones.entries()].map(([l, r], k) => {
+      const a = btnL(l).getBoundingClientRect(); const b = btnR(r).getBoundingClientRect();
+      const color = estado[l] === true ? '#1b9a5b' : estado[l] === false ? '#c0392b' : COLORES[l % COLORES.length];
+      return `<line x1="${a.right - caja.left}" y1="${a.top + a.height / 2 - caja.top}" x2="${b.left - caja.left}" y2="${b.top + b.height / 2 - caja.top}" stroke="${color}" stroke-width="4" stroke-linecap="round"/>`;
+    }).join('');
+    zona.querySelectorAll('.pieza').forEach((b) => b.classList.remove('elegida', 'unida'));
+    uniones.forEach((r, l) => { btnL(l).classList.add('unida'); btnR(r).classList.add('unida'); });
+    if (sel !== null) btnL(sel).classList.add('elegida');
+    $('qComprobarJuego').disabled = uniones.size !== p.pares.length;
+  };
+  zona.querySelectorAll('[data-l]').forEach((b) => { b.onclick = () => { const j = Number(b.dataset.l); if (uniones.has(j)) uniones.delete(j); sel = j; dibujar(); }; });
+  zona.querySelectorAll('[data-r]').forEach((b) => {
+    b.onclick = () => {
+      if (sel === null) return;
+      const o = Number(b.dataset.r);
+      for (const [l, r] of uniones) if (r === o) uniones.delete(l);
+      uniones.set(sel, o); sel = null; dibujar();
+    };
+  });
+  window.addEventListener('resize', () => dibujar(), { once: true });
+  dibujar();
+  $('qComprobarJuego').onclick = () => {
+    const estado = {}; let bien = 0;
+    uniones.forEach((r, l) => { estado[l] = r === l; if (r === l) bien++; });
+    const ok = bien === p.pares.length;
+    responder(p, null, null, {
+      ok,
+      textoFallo: `Has unido bien ${bien} de ${p.pares.length}.`,
+      fallo1: () => { dibujar(estado); setTimeout(() => { uniones.forEach((r, l) => { if (r !== l) uniones.delete(l); }); dibujar(); }, 1300); },
+      fallo2: () => { uniones.clear(); p.pares.forEach((_, j) => uniones.set(j, j)); const e = {}; p.pares.forEach((_, j) => { e[j] = true; }); dibujar(e); },
+      textoSolucion: 'Así quedan bien unidas 👆',
+    });
+    if (ok) dibujar(estado);
+  };
+}
+
+function prepararOrdenar(p) {
+  const montada = []; const fichas = $('qFichas'); const zona = $('qMontada');
+  const pintar = () => {
+    zona.innerHTML = montada.length ? montada.map((j, k) => `<button class="pieza puesta" data-k="${k}">${esc(p.desordenadas[j])}</button>`).join('') : '<span class="nota">Pulsa las palabras en orden…</span>';
+    fichas.querySelectorAll('[data-j]').forEach((b) => { b.hidden = montada.includes(Number(b.dataset.j)); });
+    zona.querySelectorAll('[data-k]').forEach((b) => { b.onclick = () => { montada.splice(Number(b.dataset.k), 1); pintar(); }; });
+    $('qComprobarJuego').disabled = montada.length !== p.desordenadas.length;
+  };
+  fichas.querySelectorAll('[data-j]').forEach((b) => { b.onclick = () => { montada.push(Number(b.dataset.j)); pintar(); }; });
+  $('qComprobarJuego').onclick = () => {
+    const frase = montada.map((j) => p.desordenadas[j]).join(' ');
+    responder(p, frase, null, {
+      textoFallo: 'El orden no es correcto.',
+      fallo1: () => { montada.length = 0; pintar(); },
+      textoSolucion: `La frase es: <b>${esc(p.respuesta_correcta)}</b>`,
+    });
+  };
+}
+
+function prepararSopa(p) {
+  const tabla = $('qSopa'); let inicio = null; const encontradas = new Set();
+  const celda = (y, x) => tabla.querySelector(`td[data-y="${y}"][data-x="${x}"]`);
+  const marcar = (u, clase) => { for (let i = 0; i < u.palabra.length; i++) { const c = celda(u.y + u.dy * i, u.x + u.dx * i); if (c) c.classList.add(clase); } };
+  tabla.querySelectorAll('td').forEach((td) => {
+    td.onclick = () => {
+      if (Q.terminada) return;
+      const y = Number(td.dataset.y); const x = Number(td.dataset.x);
+      if (!inicio) { inicio = { y, x }; td.classList.add('inicio'); return; }
+      celda(inicio.y, inicio.x).classList.remove('inicio');
+      const u = p.ubicaciones.find((v) => !encontradas.has(v.palabra) && (
+        (v.y === inicio.y && v.x === inicio.x && v.y + v.dy * (v.palabra.length - 1) === y && v.x + v.dx * (v.palabra.length - 1) === x)
+        || (v.y === y && v.x === x && v.y + v.dy * (v.palabra.length - 1) === inicio.y && v.x + v.dx * (v.palabra.length - 1) === inicio.x)));
+      inicio = null;
+      if (u) {
+        encontradas.add(u.palabra); marcar(u, 'hallada'); Sonidos.acierto();
+        const li = $('qSopaLista').querySelector(`[data-w="${CSS.escape(u.palabra)}"]`); if (li) li.classList.add('tachada');
+        if (encontradas.size === p.ubicaciones.length) { Q.terminada = true; Q.intento = 0; responder(p, null, null, { ok: true }); }
+      } else { Sonidos.fallo(); }
+    };
+  });
+  $('qRendirse').onclick = () => {
+    Q.terminada = true; Q.intento = 1;
+    p.ubicaciones.filter((u) => !encontradas.has(u.palabra)).forEach((u) => marcar(u, 'solucion'));
+    responder(p, null, null, { ok: false, textoSolucion: `Te faltaban ${p.ubicaciones.length - encontradas.size} palabras: están marcadas en naranja.` });
+  };
 }
 
 // ---- Pronunciación (inglés) ----

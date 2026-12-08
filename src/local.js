@@ -166,10 +166,38 @@ function analizar(texto) {
   return { secs, todas, fr, terminos, puntuadas, defs: definiciones(todas) };
 }
 
+// ---------------- Lenguaje fácil (modo infantil) ----------------
+const FACIL = [
+  [/\bse denomina\b/gi, 'se llama'], [/\bse denominan\b/gi, 'se llaman'], [/\bconstituye\b/gi, 'es'], [/\bconstituyen\b/gi, 'son'],
+  [/\bposee\b/gi, 'tiene'], [/\bposeen\b/gi, 'tienen'], [/\brealizar\b/gi, 'hacer'], [/\befectuar\b/gi, 'hacer'],
+  [/\bobtener\b/gi, 'conseguir'], [/\butilizar\b/gi, 'usar'], [/\butilizan\b/gi, 'usan'], [/\butiliza\b/gi, 'usa'],
+  [/\bmediante\b/gi, 'con'], [/\bdebido a\b/gi, 'por'], [/\bsin embargo\b/gi, 'pero'], [/\bno obstante\b/gi, 'pero'],
+  [/\basimismo\b/gi, 'también'], [/\bpor consiguiente\b/gi, 'por eso'], [/\baproximadamente\b/gi, 'más o menos'],
+  [/\bse manifiesta\b/gi, 'se nota'], [/\bpresentarse\b/gi, 'aparecer'], [/\bfinalidad\b/gi, 'objetivo'],
+];
+function capital(f) { return f.charAt(0).toUpperCase() + f.slice(1); }
+function simplificar(f) {
+  let t = f.replace(/\s*\([^)]*\)/g, '');
+  for (const [re, nuevo] of FACIL) t = t.replace(re, (m) => (m[0] === m[0].toUpperCase() ? capital(nuevo) : nuevo));
+  // Frases largas: se cortan en dos por una coma o un punto y coma.
+  const ws = t.split(/\s+/);
+  if (ws.length > 15) {
+    const m = t.slice(30).match(/[,;]\s+/);
+    if (m) {
+      const i = 30 + m.index;
+      const a = t.slice(0, i).trim(); let b = t.slice(i + m[0].length).trim();
+      b = b.replace(/^(y|que|pero)\s+/i, (x) => (/^y/i.test(x) ? 'Además, ' : /^pero/i.test(x) ? 'Pero ' : ''));
+      const subordinada = /^(como|cuando|donde|aunque|porque|si|mientras|para|sobre|entre|desde|hasta|el|la|los|las|un|una|de|del|en|a)\b/i.test(b);
+      if (!subordinada && a.split(/\s+/).length >= 4 && b.split(/\s+/).length >= 4) return `${a}. ${capital(b)}`;
+    }
+  }
+  return t;
+}
+
 // ---------------- Resumen y esquema ----------------
-function resumir(A, perfil) {
-  const pequeño = (perfil.edad || 12) <= 10;
-  const maxPorSec = pequeño ? 3 : 4;
+function resumir(A, perfil, infantil) {
+  const pequeño = infantil || (perfil.edad || 12) <= 10;
+  const maxPorSec = infantil ? 5 : pequeño ? 3 : 4;
   const secs = A.secs.length ? A.secs : [{ titulo: '', parrafos: [A.todas.join(' ')] }];
   // Si no hay títulos y el texto es largo, se divide en partes de igual tamaño.
   let grupos = secs.map((s, i) => ({ titulo: s.titulo, idx: [i] }));
@@ -179,7 +207,7 @@ function resumir(A, perfil) {
   }
   return grupos.map((g, gi) => {
     const cand = g.rango ? A.puntuadas.slice(g.rango[0], g.rango[1]) : A.puntuadas.filter((p) => g.idx.includes(p.si));
-    const n = cand.length <= 2 ? cand.length : Math.max(2, Math.min(maxPorSec, Math.ceil(cand.length * 0.5)));
+    const n = cand.length <= 2 ? cand.length : Math.max(2, Math.min(maxPorSec, Math.ceil(cand.length * (infantil ? 0.7 : 0.5))));
     const elegidas = cand.slice().sort((a, b) => b.score - a.score).slice(0, n).sort((a, b) => a.orden - b.orden);
     const clave = elegidas.slice().sort((a, b) => b.score - a.score).slice(0, 2).map((p) => acortar(p.f, 110));
     let titulo = g.titulo;
@@ -188,7 +216,8 @@ function resumir(A, perfil) {
       const top = A.terminos.find((t) => ws.includes(t.norma));
       titulo = top ? `${gi + 1}. ${top.forma.charAt(0).toUpperCase() + top.forma.slice(1)}` : `Parte ${gi + 1}`;
     }
-    return { titulo, texto: elegidas.map((p) => p.f).join(' '), puntos_clave: clave };
+    const textoSec = infantil ? elegidas.map((p) => simplificar(p.f)).join('\n') : elegidas.map((p) => p.f).join(' ');
+    return { titulo, texto: textoSec, puntos_clave: infantil ? clave.map(simplificar) : clave };
   }).filter((s) => s.texto);
 }
 
@@ -297,8 +326,45 @@ function falsear(f, A, r) {
   return null;
 }
 
-function generarPreguntas(A, { numPreguntas = 10, dificultad = 'normal', tiposPregunta = 'mezcla', ingles = false, semilla = 1, edad = 12 }) {
+function crearJuegos(A, r, cuantos, edad) {
+  const juegos = [];
+  const defs = barajar(A.defs, r);
+  const defsCortas = defs.filter((d) => d.termino.split(/\s+/).length <= 3);
+  // Unir: términos con su significado (grupos de 4 o 5).
+  for (let i = 0; i + 3 <= defsCortas.length && juegos.length < cuantos; i += 5) {
+    const grupo = defsCortas.slice(i, i + 5);
+    if (grupo.length < 3) break;
+    juegos.push({ tipo: 'unir', enunciado: 'Une cada palabra con lo que significa.', opciones: [], respuesta_correcta: '', respuestas_aceptadas: [], pista: 'Empieza por las que tengas más claras.',
+      explicacion: grupo.map((d) => `${d.termino}: ${d.definicion}`).join(' · '), pares: grupo.map((d) => ({ izquierda: d.termino, derecha: acortar(d.definicion.replace(/^Se llama así a: /, ''), 70) })), palabras: [] });
+  }
+  // Sopa de letras: sustantivos importantes de una palabra.
+  const sopa = A.terminos.filter((t) => t.sustantivo && t.forma.length >= 4 && t.forma.length <= 10).slice(0, edad <= 10 ? 6 : 8).map((t) => t.forma);
+  if (sopa.length >= 4 && juegos.length < cuantos) {
+    juegos.push({ tipo: 'sopa_letras', enunciado: `Busca en la sopa de letras estas ${sopa.length} palabras del tema.`, opciones: [], respuesta_correcta: sopa.join(', '), respuestas_aceptadas: [], pista: 'Pueden ir en horizontal, en vertical o en diagonal.', explicacion: 'Son palabras clave del tema.', pares: [], palabras: sopa });
+  }
+  // Completar palabra (con su definición como pista) y ordenar frase.
+  const unaPalabra = defs.filter((d) => !/\s/.test(d.termino) && d.termino.length >= 4);
+  const cortas = barajar(A.puntuadas.filter((p) => { const n = p.f.split(/\s+/).length; return n >= 4 && n <= 9; }), r);
+  let k = 0;
+  while (juegos.length < cuantos && (unaPalabra.length || cortas.length) && k < cuantos * 3) {
+    if (k % 2 === 0 && unaPalabra.length) {
+      const d = unaPalabra.shift();
+      juegos.push({ tipo: 'completar_palabra', enunciado: `Completa la palabra. Pista: ${d.definicion.replace(/^Se llama así a: /, '')}`, opciones: [], respuesta_correcta: d.termino, respuestas_aceptadas: [], pista: pistaDe(d.termino), explicacion: `El texto dice: «${d.frase}»`, pares: [], palabras: [] });
+    } else if (cortas.length) {
+      const p = cortas.shift();
+      juegos.push({ tipo: 'ordenar_frase', enunciado: 'Ordena las palabras para formar la frase.', opciones: [], respuesta_correcta: p.f.replace(/[.!?]+$/, ''), respuestas_aceptadas: [], pista: `Empieza por «${p.f.split(/\s+/)[0]}».`, explicacion: `La frase es: «${p.f}»`, pares: [], palabras: [] });
+    }
+    k++;
+  }
+  return juegos;
+}
+
+function generarPreguntas(A, { numPreguntas = 10, dificultad = 'normal', tiposPregunta = 'mezcla', ingles = false, semilla = 1, edad = 12, juegos = false }) {
   const r = rng(semilla);
+  if (tiposPregunta === 'juegos') return crearJuegos(A, r, numPreguntas, edad).slice(0, numPreguntas);
+  const nJuegos = juegos && tiposPregunta === 'mezcla' ? Math.max(1, Math.round(numPreguntas / 3)) : 0;
+  const listaJuegos = nJuegos ? crearJuegos(A, r, nJuegos, edad) : [];
+  numPreguntas -= listaJuegos.length;
   const maxPal = edad <= 10 ? 28 : 40;
   let cand = A.puntuadas.filter((p) => { const n = p.f.split(/\s+/).length; return n >= 5 && n <= maxPal; });
   if (cand.length < numPreguntas) cand = A.puntuadas.slice();
@@ -314,7 +380,8 @@ function generarPreguntas(A, { numPreguntas = 10, dificultad = 'normal', tiposPr
     : dificultad === 'dificil' ? ['rellenar_hueco', 'opcion_multiple', 'respuesta_corta', 'verdadero_falso', 'rellenar_hueco']
       : ['opcion_multiple', 'rellenar_hueco', 'verdadero_falso', 'respuesta_corta'];
 
-  const out = []; const usadas = new Set(); const defsUsadas = new Set(); const respuestas = new Map();
+  const out = []; const usadas = new Set(); const respuestas = new Map();
+  const defsUsadas = new Set(listaJuegos.flatMap((j) => [...(j.pares || []).map((x) => x.izquierda), ...(j.tipo === 'completar_palabra' ? [j.respuesta_correcta] : [])]));
   const tryHueco = (p) => {
     const ws = palabras(p.f);
     const nums = numerosEn(p.f);
@@ -374,6 +441,8 @@ function generarPreguntas(A, { numPreguntas = 10, dificultad = 'normal', tiposPr
     });
     if (out.length > numPreguntas) out.length = numPreguntas;
   }
+  // Los juegos se reparten entre las preguntas.
+  listaJuegos.forEach((j, i) => { out.splice(Math.min(out.length, Math.round(((i + 1) * out.length) / (listaJuegos.length + 1)) + i), 0, j); });
   return out;
 }
 
@@ -397,8 +466,10 @@ function generarLocal({ textos, tipo, perfil = {}, opciones = {} }) {
   const semilla = opciones.semilla || (Date.now() & 0xffff);
   const n = Math.max(3, Math.min(30, Number(opciones.numPreguntas) || (tipo === 'examen' ? 10 : 12)));
   if (tipo === 'resumen') {
-    datos.introduccion = 'Resumen hecho automáticamente con las frases más importantes de tus apuntes.';
-    datos.secciones = resumir(A, perfil);
+    datos.introduccion = opciones.infantil
+      ? '¡Vamos a aprender! Aquí tienes lo más importante del tema, contado de forma sencilla. Léelo despacio.'
+      : 'Resumen hecho automáticamente con las frases más importantes de tus apuntes.';
+    datos.secciones = resumir(A, perfil, opciones.infantil);
     datos.vocabulario = A.defs.slice(0, 10).map(({ termino, definicion }) => ({ termino, definicion }));
     datos.preguntas = generarPreguntas(A, { numPreguntas: 3, dificultad: 'facil', tiposPregunta: 'test', semilla, edad: perfil.edad });
     datos.consejo_final = (perfil.edad || 12) <= 10 ? CONSEJOS.peque : CONSEJOS.mayor;
@@ -406,10 +477,10 @@ function generarLocal({ textos, tipo, perfil = {}, opciones = {} }) {
     datos.esquema = esquematizar(A);
     datos.vocabulario = A.defs.slice(0, 8).map(({ termino, definicion }) => ({ termino, definicion }));
   } else {
-    datos.preguntas = generarPreguntas(A, { numPreguntas: n, dificultad: opciones.dificultad, tiposPregunta: opciones.tiposPregunta, ingles, semilla, edad: perfil.edad });
+    datos.preguntas = generarPreguntas(A, { numPreguntas: n, dificultad: opciones.dificultad, tiposPregunta: opciones.tiposPregunta, ingles, semilla, edad: perfil.edad, juegos: !!opciones.juegos });
     if (!datos.preguntas.length) throw new Error('No he podido sacar preguntas de este texto. Prueba con más páginas o con el modo Con IA.');
   }
   return datos;
 }
 
-module.exports = { generarLocal, analizar, secciones, frases, generarPreguntas, resumir, esquematizar, definiciones };
+module.exports = { simplificar, crearJuegos, generarLocal, analizar, secciones, frases, generarPreguntas, resumir, esquematizar, definiciones };

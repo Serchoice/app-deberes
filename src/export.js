@@ -4,6 +4,7 @@ const os = require('os');
 const path = require('path');
 const {
   Document, Packer, Paragraph, TextRun, HeadingLevel, AlignmentType, Footer, PageBreak,
+  Table, TableRow, TableCell, WidthType, BorderStyle,
 } = require('docx');
 const Render = require('../renderer/render.js');
 
@@ -77,6 +78,26 @@ function construirDocx(mat, opciones = {}) {
       hijos.push(new Paragraph({ spacing: { before: 160 }, keepNext: true, children: [t(`${i + 1}. `, { bold: true, size: 22, color: AZUL }), t(enun, { bold: true, size: 22 })] }));
       if (q.tipo === 'opcion_multiple' || q.tipo === 'verdadero_falso') {
         (q.opciones || []).forEach((o, j) => hijos.push(p(`   ☐ ${String.fromCharCode(97 + j)}) ${o}`)));
+      } else if (q.tipo === 'unir' && q.pares) {
+        const orden = q.ordenDerecha || q.pares.map((_, j) => j);
+        const sinBorde = { top: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' }, bottom: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' }, left: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' }, right: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' } };
+        const celda = (txt, w, o = {}) => new TableCell({ width: { size: w, type: WidthType.PERCENTAGE }, borders: sinBorde, children: [new Paragraph({ children: [t(txt, { size: 22, ...o })] })] });
+        hijos.push(new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: q.pares.map((par, j) => new TableRow({ children: [
+          celda(`${j + 1}. ${par.izquierda}`, 32, { bold: true }), celda('●', 4, { color: AZUL }), celda('', 14), celda('●', 4, { color: AZUL }),
+          celda(`${String.fromCharCode(97 + j)}) ${q.pares[orden[j]].derecha}`, 46),
+        ] })) }));
+      } else if (q.tipo === 'sopa_letras' && q.cuadricula) {
+        const borde = { style: BorderStyle.SINGLE, size: 4, color: color ? 'B9C6E6' : '000000' };
+        hijos.push(new Table({ rows: q.cuadricula.map((fila) => new TableRow({ children: [...fila].map((c) => new TableCell({
+          width: { size: 420, type: WidthType.DXA }, borders: { top: borde, bottom: borde, left: borde, right: borde },
+          children: [new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: c, font: 'Consolas', bold: true, size: 24 })] })],
+        })) })) }));
+        hijos.push(p(`Palabras: ${(q.palabras || []).map((w) => '☐ ' + w).join('   ')}`, { bold: true }));
+      } else if (q.tipo === 'completar_palabra' && q.mascara) {
+        hijos.push(p(`      ${[...q.mascara].map((c) => (c === '_' ? '__' : c)).join(' ')}`, { size: 32, bold: true }));
+      } else if (q.tipo === 'ordenar_frase' && q.desordenadas) {
+        hijos.push(p(`   ${q.desordenadas.map((w) => `[ ${w} ]`).join('  ')}`, { bold: true }));
+        hijos.push(p('_______________________________________________________________'));
       } else if (q.tipo !== 'pronunciacion') {
         hijos.push(p('_______________________________________________________________'));
       }

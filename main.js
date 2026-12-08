@@ -7,6 +7,8 @@ const { Store } = require('./src/store');
 const { fuenteABloques, tipoDeArchivo } = require('./src/extract');
 const { generarMaterial, limpiar } = require('./src/ai');
 const { generarLocal } = require('./src/local');
+const { prepararJuegos } = require('./src/juegos');
+const conJuegos = (datos, opciones) => ({ ...datos, preguntas: prepararJuegos(datos.preguntas, { semilla: Date.now() & 0xffff, dificultad: opciones.dificultad }) });
 const leer = require('./src/leer');
 const { exportarPDF, exportarDOCX } = require('./src/export');
 
@@ -277,7 +279,8 @@ async function generarYGuardar({ perfil, tipo, bloques, opciones, extra }) {
     if (e && e.coste) store.anotarGasto(e.coste); // también se paga una respuesta fallida
     throw e;
   }
-  const { datos, coste, tokens } = r;
+  const { coste, tokens } = r;
+  const datos = conJuegos(r.datos, opciones);
   store.anotarGasto(coste);
   return store.addMaterial({
     perfilId: perfil.id, tipo, datos, coste, tokens, materia: opciones.materia || datos.materia || '',
@@ -305,10 +308,10 @@ function textoDeMaterial(d) {
 
 async function generarSinIA({ perfil, tipo, reales, opciones, extra, textosExtra = [] }) {
   const textos = [...await textosDe(reales), ...textosExtra];
-  const datos = limpiar(generarLocal({ textos, tipo, perfil, opciones }));
+  const datos = conJuegos(limpiar(generarLocal({ textos, tipo, perfil, opciones })), opciones);
   return store.addMaterial({
     perfilId: perfil.id, tipo, datos, coste: 0, motor: 'local', materia: opciones.materia || '',
-    config: { numPreguntas: opciones.numPreguntas || null, dificultad: opciones.dificultad || null, tiposPregunta: opciones.tiposPregunta || null },
+    config: { numPreguntas: opciones.numPreguntas || null, dificultad: opciones.dificultad || null, tiposPregunta: opciones.tiposPregunta || null, infantil: !!opciones.infantil, juegos: !!opciones.juegos },
     ...extra,
   });
 }
@@ -337,7 +340,7 @@ ipcMain.handle('generar', async (_e, { perfilId, tipo, fuentes, opciones }) => {
 });
 
 // Examen online nuevo, configurado, sobre el mismo tema que un material ya hecho.
-ipcMain.handle('examenOnline', async (_e, { materialId, numPreguntas, dificultad, tiposPregunta, motor }) => {
+ipcMain.handle('examenOnline', async (_e, { materialId, numPreguntas, dificultad, tiposPregunta, motor, juegos }) => {
   exigeCompleto(); // el modo muestra no incluye exámenes
   const base = store.getMaterial(materialId);
   if (!base) throw new Error('No encuentro ese material.');
@@ -346,7 +349,7 @@ ipcMain.handle('examenOnline', async (_e, { materialId, numPreguntas, dificultad
     const reales = (base.fuentesGuardadas || []).map(recuperarFuente).filter(Boolean);
     return generarSinIA({
       perfil, tipo: 'examen', reales,
-      opciones: { materia: base.materia, numPreguntas, dificultad, tiposPregunta, semilla: Date.now() & 0xffff },
+      opciones: { materia: base.materia, numPreguntas, dificultad, tiposPregunta, juegos, semilla: Date.now() & 0xffff },
       textosExtra: reales.length ? [] : [{ nombre: base.datos.titulo, texto: textoDeMaterial(base.datos) }],
       extra: { fuentes: base.fuentes || [], fuentesGuardadas: base.fuentesGuardadas || [], online: true, origen: base.id },
     });
@@ -357,7 +360,7 @@ ipcMain.handle('examenOnline', async (_e, { materialId, numPreguntas, dificultad
     try { bloques.push(...await fuenteABloques(f)); } catch (_) { /* archivo movido o borrado */ }
   }
   bloques.push({ type: 'text', text: `Material de estudio ya preparado sobre este tema (úsalo como guía del temario):\n${JSON.stringify(base.datos)}` });
-  const opciones = { materia: base.materia, numPreguntas, dificultad, tiposPregunta, online: true };
+  const opciones = { materia: base.materia, numPreguntas, dificultad, tiposPregunta, juegos, online: true };
   const mat = await generarYGuardar({
     perfil, tipo: 'examen', bloques, opciones,
     extra: { fuentes: base.fuentes || [], fuentesGuardadas: base.fuentesGuardadas || [], online: true, origen: base.id },

@@ -50,13 +50,15 @@ const ESQUEMA = obj({
   esquema: arr(obj({ idea: str, subideas: arr(str) })),
   vocabulario: arr(obj({ termino: str, definicion: str })),
   preguntas: arr(obj({
-    tipo: { type: 'string', enum: ['opcion_multiple', 'verdadero_falso', 'respuesta_corta', 'rellenar_hueco', 'pronunciacion'] },
+    tipo: { type: 'string', enum: ['opcion_multiple', 'verdadero_falso', 'respuesta_corta', 'rellenar_hueco', 'pronunciacion', 'unir', 'completar_palabra', 'ordenar_frase', 'sopa_letras'] },
     enunciado: str,
     opciones: arr(str),
     respuesta_correcta: str,
     respuestas_aceptadas: arr(str),
     pista: str,
     explicacion: str,
+    pares: arr(obj({ izquierda: str, derecha: str })),
+    palabras: arr(str),
   })),
   consejo_final: str,
 });
@@ -81,6 +83,12 @@ function systemPrompt(perfil) {
     '- verdadero_falso: opciones ["Verdadero","Falso"]; respuesta_correcta es "Verdadero" o "Falso".',
     '- respuesta_corta y rellenar_hueco: respuesta breve (una palabra, número o frase corta); en "respuestas_aceptadas" pon variantes válidas (sin tilde, con/sin artículo, número en cifra y en letra...). En rellenar_hueco marca el hueco con "____".',
     '- pronunciacion: SOLO en inglés. "enunciado" es la frase o palabra en inglés que el alumno debe repetir en voz alta, "respuesta_correcta" esa misma frase, y "pista" su traducción al español.',
+    'Juegos (solo si se piden):',
+    '- unir: "enunciado" = instrucción (p. ej. "Une cada palabra con su significado"); "pares" = 4 a 6 parejas {izquierda, derecha} cortas (término ↔ definición, operación ↔ resultado, palabra en inglés ↔ traducción...).',
+    '- completar_palabra: "enunciado" = definición o pista de la palabra; "respuesta_correcta" = UNA sola palabra importante del tema (sin espacios). La app oculta algunas letras.',
+    '- ordenar_frase: "enunciado" = "Ordena las palabras para formar la frase"; "respuesta_correcta" = una frase clave del tema de 4 a 10 palabras. La app desordena las palabras.',
+    '- sopa_letras: "enunciado" = "Busca en la sopa de letras…" con la pista de qué buscar; "palabras" = 5 a 8 palabras del tema de una sola palabra, de 3 a 10 letras. La app hace la cuadrícula. Como mucho UNA sopa de letras por hoja.',
+    '- En los juegos deja "opciones" vacía; "pares" y "palabras" van vacías en las preguntas que no son juegos.',
     '- "explicacion": explica de forma sencilla POR QUÉ esa es la respuesta correcta, como se lo explicarías a un alumno que no lo ha entendido.',
     '- "pista": una ayuda que no regale la respuesta.',
   ].join('\n');
@@ -95,12 +103,21 @@ const TIPOS_PREGUNTA = {
   mezcla: 'mezclando tipos de pregunta adecuados a la materia y a la edad',
   test: 'usando SOLO preguntas de tipo "opcion_multiple" y "verdadero_falso"',
   escribir: 'usando SOLO preguntas de tipo "respuesta_corta" y "rellenar_hueco"',
+  juegos: 'usando SOLO juegos: "unir", "completar_palabra", "ordenar_frase" y como mucho UNA "sopa_letras"',
 };
 
 function numPreguntas(n) {
   const v = Math.round(Number(n));
   return v ? Math.max(3, Math.min(30, v)) : 0;
 }
+
+const INFANTIL = [
+  'MODO EXPLICACIÓN FÁCIL PARA NIÑOS:',
+  '- Explica como a un niño de 8 a 10 años: frases cortas (máximo 15 palabras), palabras de todos los días.',
+  '- Evita los tecnicismos. Si una palabra técnica es imprescindible, explícala justo después con palabras sencillas («…, es decir, …»).',
+  '- Usa ejemplos de la vida diaria, comparaciones y alguna pregunta para pensar. Puede ocupar más líneas: es mejor largo y claro que corto y enrevesado.',
+  '- Añade en "vocabulario" las palabras difíciles con su explicación sencilla.',
+].join('\n');
 
 function peticion(tipo, perfil, opciones) {
   const n = numPreguntas(opciones.numPreguntas);
@@ -111,6 +128,7 @@ function peticion(tipo, perfil, opciones) {
   const partes = [`Con el material adjunto, prepara ${que}.`];
   if (opciones.online) partes.push('Es para hacerlo en el ordenador: cada pregunta debe poder corregirse sola, con una única respuesta correcta clara. No repitas literalmente las preguntas que ya traiga el material.');
   if (opciones.materia) partes.push(`Materia: ${opciones.materia}.`);
+  if (opciones.infantil) partes.push(INFANTIL);
   if (opciones.indicaciones) partes.push(`Indicaciones del alumno o de sus padres: ${opciones.indicaciones}`);
   if (tipo === 'resumen') partes.push('Rellena "introduccion", "secciones", "vocabulario" y "consejo_final". Añade además 3 preguntas rápidas de repaso en "preguntas".');
   if (tipo === 'esquema') partes.push('Rellena "esquema" (y "vocabulario" si hay términos clave).');
@@ -118,6 +136,9 @@ function peticion(tipo, perfil, opciones) {
     partes.push(`Rellena "preguntas" ${TIPOS_PREGUNTA[opciones.tiposPregunta] || TIPOS_PREGUNTA.mezcla}.`);
     if (n) partes.push(`Tiene que haber EXACTAMENTE ${n} preguntas en "preguntas", ni una más ni una menos. Si el material es corto, pregunta por detalles, ejemplos y aplicaciones.`);
     partes.push(DIFICULTAD[opciones.dificultad] || DIFICULTAD.normal);
+    const mezcla = !opciones.tiposPregunta || opciones.tiposPregunta === 'mezcla';
+    if (mezcla && opciones.juegos && !opciones.online) partes.push('Para que sea más ameno, incluye juegos dentro de ese número de preguntas: alrededor de un tercio serán de tipo "unir", "completar_palabra" y "ordenar_frase", y como mucho UNA "sopa_letras".');
+    if (mezcla && opciones.juegos && opciones.online) partes.push('Incluye algunos juegos dentro de ese número de preguntas: "unir", "completar_palabra", "ordenar_frase" y como mucho UNA "sopa_letras".');
     if (/ingl|english/i.test(opciones.materia || '') && opciones.tiposPregunta !== 'test' && opciones.tiposPregunta !== 'escribir') partes.push('Como es inglés, incluye 2 o 3 preguntas de tipo "pronunciacion" con frases del tema.');
   }
   return partes.join('\n');
@@ -170,7 +191,8 @@ function limpiar(d) {
   d.secciones = d.secciones || [];
   d.esquema = d.esquema || [];
   d.vocabulario = d.vocabulario || [];
-  d.preguntas = (d.preguntas || []).filter((p) => p.enunciado && (p.respuesta_correcta || p.tipo === 'pronunciacion'));
+  const JUEGOS = ['unir', 'sopa_letras'];
+  d.preguntas = (d.preguntas || []).filter((p) => p.enunciado && (p.respuesta_correcta || p.tipo === 'pronunciacion' || JUEGOS.includes(p.tipo)));
   for (const p of d.preguntas) {
     if (p.tipo === 'verdadero_falso' && (!p.opciones || p.opciones.length < 2)) p.opciones = ['Verdadero', 'Falso'];
     if (p.tipo === 'opcion_multiple' && p.opciones && !p.opciones.includes(p.respuesta_correcta)) {
