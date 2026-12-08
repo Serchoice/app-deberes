@@ -21,6 +21,7 @@ let store;
 let ventana;
 let navegador;
 let estado = { desbloqueado: false, muestra: false };
+let perfilActivo = null; // alumno que está usando la app ahora
 
 function crearVentana() {
   ventana = new BrowserWindow({
@@ -99,6 +100,11 @@ ipcMain.handle('nav:importar', async (_e, modo) => {
     const img = await wc.capturePage();
     fuente = { tipo: 'captura', nombre, png: img.toPNG().toString('base64'), miniatura: img.resize({ width: 220 }).toDataURL() };
   }
+  // Se guarda ya en «Mis apuntes» (si está activada la opción de guardar copias).
+  if (store.data.guardarApuntes && perfilActivo) {
+    const [g] = persistirFuentes([fuente]);
+    if (g) { store.addApunte(perfilActivo, g); fuente = { ...g, miniatura: fuente.miniatura }; }
+  }
   ventana.webContents.send('fuente:nueva', fuente);
   return { ok: true, nombre };
 });
@@ -109,20 +115,18 @@ ipcMain.handle('nav:cerrarSesion', async () => {
 
 // ---------- Mis apuntes (copias guardadas de páginas importadas y archivos usados) ----------
 function listarApuntes(perfilId) {
-  const mapa = new Map();
+  const usos = new Map();
   for (const m of store.data.materiales) {
     if (perfilId && m.perfilId !== perfilId) continue;
     for (const f of m.fuentesGuardadas || []) {
-      const a = mapa.get(f.ruta) || { ...f, materiales: [], fecha: m.creado };
-      a.materiales.push(m.datos.titulo);
-      if (m.creado < a.fecha) a.fecha = m.creado;
-      mapa.set(f.ruta, a);
+      if (!usos.has(f.ruta)) usos.set(f.ruta, []);
+      usos.get(f.ruta).push(m.datos.titulo);
     }
   }
-  return [...mapa.values()].map((a) => {
+  return store.bibliotecaApuntes().filter((a) => !perfilId || a.perfilId === perfilId).map((a) => {
     let bytes = 0; let existe = false;
     try { bytes = fs.statSync(a.ruta).size; existe = true; } catch (_) {}
-    return { ...a, existe, bytes, copia: a.tipo !== 'archivo' };
+    return { ...a, materiales: [...new Set(usos.get(a.ruta) || [])], existe, bytes, copia: a.tipo !== 'archivo' };
   }).sort((x, y) => (y.fecha || '').localeCompare(x.fecha || ''));
 }
 
@@ -138,16 +142,12 @@ ipcMain.handle('apuntes:list', (_e, perfilId) => {
 
 // Borra apuntes: las copias se eliminan del disco; de los archivos del alumno solo se
 // olvida la referencia (el archivo original no se toca).
-ipcMain.handle('apuntes:borrar', (_e, rutas) => {
+ipcMain.handle('apuntes:borrar', (_e, rutas, perfilId) => {
   exigeEntrada();
-  const set = new Set(rutas || []);
-  for (const m of store.data.materiales) {
-    if (m.fuentesGuardadas) m.fuentesGuardadas = m.fuentesGuardadas.filter((f) => !set.has(f.ruta));
-  }
-  store.save();
+  store.quitarApuntes(perfilId || perfilActivo, rutas || []);
   const dir = path.resolve(dirFuentes());
-  for (const r of set) {
-    if (path.resolve(r).startsWith(dir + path.sep)) fs.rmSync(r, { force: true });
+  for (const r of rutas || []) {
+    if (path.resolve(r).startsWith(dir + path.sep) && !store.rutaEnUso(r)) fs.rmSync(r, { force: true });
   }
   return true;
 });
@@ -166,6 +166,8 @@ ipcMain.handle('apuntes:usar', (_e, rutas) => {
 });
 
 ipcMain.handle('apuntes:guardarCopias', (_e, v) => { exigeCompleto(); store.data.guardarApuntes = !!v; store.save(); return true; });
+
+ipcMain.handle('perfil:activo', (_e, id) => { exigeEntrada(); perfilActivo = id || null; return true; });
 
 // ---------- Acceso con clave ----------
 ipcMain.handle('acceso:estado', () => ({
@@ -216,15 +218,18 @@ ipcMain.handle('perfiles:borrar', (_e, id) => { exigeCompleto(); store.deletePer
 ipcMain.handle('materiales:list', (_e, perfilId) => { exigeEntrada(); return store.listMateriales(perfilId); });
 ipcMain.handle('materiales:borrar', (_e, id) => {
   exigeEntrada();
-  const mat = store.getMaterial(id);
-  store.deleteMaterial(id);
-  // Borra las copias de páginas importadas que ya no usa ningún otro material.
-  const enUso = new Set(store.data.materiales.flatMap((m) => (m.fuentesGuardadas || []).map((f) => f.ruta)));
-  for (const f of (mat && mat.fuentesGuardadas) || []) {
-    if (f.tipo !== 'archivo' && !enUso.has(f.ruta)) fs.rmSync(f.ruta, { force: true });
-  }
+  borrarMateriales([id]);
   return true;
 });
+// Quita varios materiales (o todos los de un alumno). Los apuntes no se tocan.
+ipcMain.handle('materiales:borrarVarios', (_e, ids) => { exigeEntrada(); borrarMateriales(ids || []); return true; });
+function borrarMateriales(ids) {
+  const mats = ids.map((id) => store.getMaterial(id)).filter(Boolean);
+  ids.forEach((id) => store.deleteMaterial(id));
+  for (const f of mats.flatMap((m) => m.fuentesGuardadas || [])) {
+    if (f.tipo !== 'archivo' && !store.rutaEnUso(f.ruta)) fs.rmSync(f.ruta, { force: true });
+  }
+}
 ipcMain.handle('materiales:resultado', (_e, id, r) => { exigeEntrada(); store.addResultado(id, r); return true; });
 
 ipcMain.handle('archivos:elegir', async () => {
@@ -237,7 +242,9 @@ ipcMain.handle('archivos:elegir', async () => {
     ],
   });
   if (r.canceled) return [];
-  return r.filePaths.filter(tipoDeArchivo).map((ruta) => ({ tipo: 'archivo', ruta, nombre: path.basename(ruta) }));
+  const lista = r.filePaths.filter(tipoDeArchivo).map((ruta) => ({ tipo: 'archivo', ruta, nombre: path.basename(ruta) }));
+  if (perfilActivo) lista.forEach((f) => store.addApunte(perfilActivo, f));
+  return lista;
 });
 
 // Guarda una copia de las páginas importadas (capturas y textos) para poder
@@ -325,15 +332,27 @@ ipcMain.handle('generar', async (_e, { perfilId, tipo, fuentes, opciones }) => {
   const perfil = store.listPerfiles().find((p) => p.id === perfilId);
   if (!perfil) throw new Error('Elige primero un alumno.');
   if (!fuentes || !fuentes.length) throw new Error('Añade al menos un archivo o página.');
-  const reales = fuentes.map((f) => {
+  // Un material ya hecho también puede servir de apuntes: se usan sus apuntes
+  // originales (si siguen guardados) y su propio contenido.
+  const deMateriales = fuentes.filter((f) => f.tipo === 'material').map((f) => store.getMaterial(f.materialId)).filter(Boolean);
+  const normales = fuentes.filter((f) => f.tipo !== 'material');
+  const heredadas = deMateriales.flatMap((m) => m.fuentesGuardadas || []).filter((f) => !normales.some((n) => n.ruta === f.ruta));
+  const reales = [...normales, ...heredadas].map((f) => {
     const real = f.tipo === 'captura-guardada' || f.tipo === 'texto-guardado' ? recuperarFuente(f) : f;
+    if (!real && heredadas.includes(f)) return null;
     if (!real) throw new Error(`"${f.nombre}" ya no está guardado. Quítalo de la lista.`);
     return real;
-  });
-  const extra = { fuentes: fuentes.map((f) => f.nombre), fuentesGuardadas: persistirFuentes(fuentes) };
-  if (opciones.motor === 'local') return generarSinIA({ perfil, tipo, reales, opciones, extra });
+  }).filter(Boolean);
+  const textosMat = deMateriales.map((m) => ({ nombre: m.datos.titulo, texto: textoDeMaterial(m.datos) }));
+  const guardadas = persistirFuentes(normales);
+  guardadas.forEach((g) => store.addApunte(perfil.id, g));
+  const extra = { fuentes: fuentes.map((f) => f.nombre), fuentesGuardadas: [...guardadas, ...heredadas] };
+  if (opciones.motor === 'local') return generarSinIA({ perfil, tipo, reales, opciones, extra, textosExtra: textosMat });
   const bloques = [];
-  for (const real of reales) bloques.push(...await fuenteABloques(real));
+  for (const real of reales) {
+    try { bloques.push(...await fuenteABloques(real)); } catch (e) { if (!heredadas.some((h) => h.ruta === real.ruta)) throw e; }
+  }
+  for (const t of textosMat) bloques.push({ type: 'text', text: `Material de estudio ya preparado «${t.nombre}» (úsalo como apuntes):\n${t.texto}` });
   const mat = await generarYGuardar({ perfil, tipo, bloques, opciones, extra });
   if (estado.muestra) store.demoGastarUso();
   return mat;

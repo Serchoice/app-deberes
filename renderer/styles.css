@@ -164,3 +164,8 @@ label { display: block; font-size: .9em; font-weight: 600; }
 
 .opcion-check { font-weight: 600; margin: 4px 0 8px; } .opcion-check small { font-weight: 400; color: #778; }
 .fuentes li.apagada span, .fuentes li.apagada img { opacity: .4; }
+
+.cab-materiales { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; } .cab-materiales h2 { margin: 0; }
+.btn.peq { padding: 4px 10px; font-size: .8em; }
+.materiales li { display: flex; align-items: flex-start; gap: 6px; } .materiales li .info-mat { flex: 1; min-width: 0; }
+.materiales li .x { visibility: hidden; } .materiales li:hover .x, .materiales li.activo .x { visibility: visible; }

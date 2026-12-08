@@ -101,7 +101,7 @@
         <p class="error" id="genError"></p>
       </div>
       <div class="tarjeta">
-        <h2>Mis materiales</h2>
+        <div class="cab-materiales"><h2>Mis materiales</h2><button class="btn sec rojo peq" id="btnVaciarMat" title="Quitar todos los materiales de la lista">🗑 Vaciar lista</button></div>
         <ul id="listaMateriales" class="materiales"></ul>
       </div>
     </div>
@@ -116,6 +116,7 @@
             <label><input type="checkbox" id="expSol"> Con soluciones</label>
             <button class="btn sec" id="btnPDF">⬇ PDF A4</button>
             <button class="btn sec" id="btnWord">⬇ Word A4</button>
+            <button class="btn sec" id="btnUsarMat" title="Añadir este material a la lista de apuntes para hacer con él ejercicios, un examen o un esquema">➕ Usar como apuntes</button>
             <button class="btn sec rojo" id="btnBorrarMat" title="Borrar este material">🗑</button>
           </div>
           <article id="contenido" class="papel"></article>

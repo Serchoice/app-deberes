@@ -202,6 +202,7 @@ async function editarPerfil(p) {
 // ======================= PRINCIPAL =======================
 async function entrarPerfil(p) {
   S.perfil = p; S.fuentes = []; S.material = null;
+  await api.perfilActivo(p.id);
   tema(p.tema);
   $('nombreAlumno').textContent = `${p.tema === 'infantil' ? '¡Hola, ' + p.nombre + '! 👋' : p.nombre} · ${p.curso}`;
   actualizarModo();
@@ -247,7 +248,7 @@ async function abrirApuntes() {
     <p class="nota">Son las páginas que has importado del Aula Virtual y los archivos que has usado. Sirven para volver a hacer resúmenes o exámenes sin importarlos otra vez. <b>Guardarlos no gasta saldo</b>; solo se gasta al pulsar Resumen, Esquema, Ejercicios o Examen.</p>
     ${r.lista.length ? `<label><input type="checkbox" id="aTodos"> Seleccionar todos</label>
     <ul class="tabla-apuntes">${r.lista.map((a, i) => `<li><input type="checkbox" data-i="${i}"> ${ic(a)}
-      <div class="nom"><b title="${esc(a.nombre)}">${esc(a.nombre)}</b><small>${new Date(a.fecha).toLocaleDateString('es-ES')} · usado en: ${esc(a.materiales.join(', '))}</small> ${estado(a)}</div>
+      <div class="nom"><b title="${esc(a.nombre)}">${esc(a.nombre)}</b><small>${new Date(a.fecha).toLocaleDateString('es-ES')} · ${a.materiales.length ? `usado en: ${esc(a.materiales.join(', '))}` : 'aún sin usar'}</small> ${estado(a)}</div>
       <span class="tam">${a.copia && a.existe ? tamano(a.bytes) : '—'}</span></li>`).join('')}</ul>`
     : '<p class="vacio" style="padding:20px">No hay apuntes guardados.</p>'}
     <p class="nota">Espacio que ocupan las copias guardadas (todos los alumnos): <b>${tamano(r.totalCopias)}</b> · datos de la app: ${tamano(r.datos)}</p>
@@ -280,13 +281,20 @@ async function abrirApuntes() {
       <div class="acciones"><button class="btn sec" id="mNo">Cancelar</button><button class="btn" id="mSi">Sí, borrar</button></div>`);
     conf.querySelector('#mNo').onclick = abrirApuntes;
     conf.querySelector('#mSi').onclick = async () => {
-      await api.apuntes.borrar(sel.map((a) => a.ruta));
+      await api.apuntes.borrar(sel.map((a) => a.ruta), S.perfil.id);
       S.fuentes = S.fuentes.filter((f) => !sel.some((a) => a.ruta === f.ruta)); pintarFuentes();
       abrirApuntes();
     };
   };
 }
-api.onFuente((f) => { S.fuentes.push(f); pintarFuentes(); });
+api.onFuente((f) => { if (!f.ruta || !S.fuentes.some((x) => x.ruta === f.ruta)) S.fuentes.push(f); pintarFuentes(); });
+
+function usarMaterialComoApunte(m) {
+  if (S.fuentes.some((f) => f.tipo === 'material' && f.materialId === m.id)) return;
+  S.fuentes.push({ tipo: 'material', materialId: m.id, nombre: `${Render.NOMBRES[m.tipo] || 'Material'}: ${m.datos.titulo}` });
+  pintarFuentes();
+}
+$('btnUsarMat').onclick = () => usarMaterialComoApunte(S.material);
 
 function pintarFuentes() {
   $('listaFuentes').innerHTML = S.fuentes.map((f, i) => `<li class="${f.apagada ? 'apagada' : ''}"><input type="checkbox" data-usar="${i}" ${f.apagada ? '' : 'checked'} title="Usar este apunte">
@@ -298,6 +306,7 @@ function pintarFuentes() {
   $('listaFuentes').querySelectorAll('[data-quitar]').forEach((b) => { b.onclick = () => { S.fuentes.splice(Number(b.dataset.quitar), 1); pintarFuentes(); }; });
 }
 function iconoFuente(f) {
+  if (f.tipo === 'material') return '📚';
   if (f.tipo === 'texto' || f.tipo === 'texto-guardado') return '📄';
   if (f.tipo === 'captura-guardada') return '🖼️';
   const n = f.nombre.toLowerCase();
@@ -307,8 +316,14 @@ function iconoFuente(f) {
 document.querySelectorAll('.tipo').forEach((b) => {
   b.onclick = async () => {
     $('genError').textContent = '';
+    if (!S.fuentes.some((f) => !f.apagada) && S.material) {
+      // Sin apuntes en la lista: se usa el material que está abierto a la derecha.
+      usarMaterialComoApunte(S.material);
+      S.fuentes.forEach((f) => { if (f.tipo === 'material' && f.materialId === S.material.id) f.apagada = false; });
+      pintarFuentes();
+    }
     const usadas = S.fuentes.filter((f) => !f.apagada);
-    if (!usadas.length) { $('genError').textContent = S.fuentes.length ? 'Marca ✔ al menos un apunte de la lista.' : 'Primero añade tus apuntes (paso 1).'; return; }
+    if (!usadas.length) { $('genError').textContent = S.fuentes.length ? 'Marca ✔ al menos un apunte de la lista.' : 'Primero añade tus apuntes (paso 1) o abre un material de «Mis materiales».'; return; }
     const tipo = b.dataset.tipo;
     $('cargandoTexto').textContent = { resumen: 'Preparando tu resumen…', esquema: 'Haciendo el esquema…', ejercicios: 'Inventando ejercicios…', examen: 'Preparando el examen…' }[tipo]
       + (prefsExamen().motor === 'local' && usadas.some((f) => f.tipo === 'captura' || f.tipo === 'captura-guardada' || /\.(jpe?g|png|webp)$/i.test(f.nombre)) ? ' (leyendo las fotos, tarda un poco)' : '');
@@ -346,12 +361,17 @@ async function cargarMateriales() {
   const ic = { resumen: '📘', esquema: '🧭', ejercicios: '✏️', examen: '📝' };
   $('listaMateriales').innerHTML = S.materiales.length ? S.materiales.map((m) => {
     const ult = (m.resultados || []).slice(-1)[0];
-    return `<li data-id="${m.id}" class="${S.material && S.material.id === m.id ? 'activo' : ''}">${ic[m.tipo] || '📄'} ${esc(m.datos.titulo)}
-      <small>${m.online ? 'Examen online' : Render.NOMBRES[m.tipo] || ''}${m.config && m.config.numPreguntas ? ` (${m.datos.preguntas.length} preg., ${{ facil: 'fácil', normal: 'normal', dificil: 'difícil' }[m.config.dificultad] || 'normal'})` : ''} · ${esc(m.materia || m.datos.materia || '')} · ${new Date(m.creado).toLocaleDateString('es-ES')}${ult ? ` · última nota ${ult.nota}` : ''}${m.motor === 'local' ? ' · <span class="tag-local">sin IA</span>' : m.coste != null ? ` · ${costeTxt(m.coste)}` : ''}</small></li>`;
+    return `<li data-id="${m.id}" class="${S.material && S.material.id === m.id ? 'activo' : ''}"><span>${ic[m.tipo] || '📄'}</span><div class="info-mat">${esc(m.datos.titulo)}
+      <small>${m.online ? 'Examen online' : Render.NOMBRES[m.tipo] || ''}${m.config && m.config.numPreguntas ? ` (${m.datos.preguntas.length} preg., ${{ facil: 'fácil', normal: 'normal', dificil: 'difícil' }[m.config.dificultad] || 'normal'})` : ''} · ${esc(m.materia || m.datos.materia || '')} · ${new Date(m.creado).toLocaleDateString('es-ES')}${ult ? ` · última nota ${ult.nota}` : ''}${m.motor === 'local' ? ' · <span class="tag-local">sin IA</span>' : m.coste != null ? ` · ${costeTxt(m.coste)}` : ''}</small></div>
+      <button class="x" data-quitar-mat="${m.id}" title="Quitar de la lista">✖</button></li>`;
   }).join('') : '<li class="nota">Aún no hay materiales.</li>';
   $('listaMateriales').querySelectorAll('li[data-id]').forEach((li) => {
-    li.onclick = () => verMaterial(S.materiales.find((m) => m.id === li.dataset.id));
+    li.onclick = (ev) => {
+      if (ev.target.dataset.quitarMat) return confirmarBorrarMateriales([ev.target.dataset.quitarMat]);
+      verMaterial(S.materiales.find((m) => m.id === li.dataset.id));
+    };
   });
+  $('btnVaciarMat').hidden = !S.materiales.length;
 }
 
 function verMaterial(m) {
@@ -373,11 +393,23 @@ async function exportar(formato) {
 }
 $('btnPDF').onclick = () => exportar('pdf');
 $('btnWord').onclick = () => exportar('docx');
-$('btnBorrarMat').onclick = () => {
-  const c = modal(`<h2>¿Borrar “${esc(S.material.datos.titulo)}”?</h2><div class="acciones"><button class="btn sec" id="mNo">No</button><button class="btn" id="mSi">Sí, borrar</button></div>`);
+$('btnBorrarMat').onclick = () => confirmarBorrarMateriales([S.material.id]);
+$('btnVaciarMat').onclick = () => confirmarBorrarMateriales(S.materiales.map((m) => m.id));
+
+function confirmarBorrarMateriales(ids) {
+  const uno = ids.length === 1 ? S.materiales.find((m) => m.id === ids[0]) : null;
+  const c = modal(`<h2>${uno ? `¿Quitar «${esc(uno.datos.titulo)}»?` : `¿Vaciar la lista? (${ids.length} materiales)`}</h2>
+    <p>${uno ? 'Se borra este resumen, esquema o examen.' : 'Se borran todos los resúmenes, esquemas y exámenes de este alumno.'} Tus apuntes de «Elegir de mis apuntes» <b>no</b> se borran, así que puedes volver a crearlos.</p>
+    <div class="acciones"><button class="btn sec" id="mNo">Cancelar</button><button class="btn" id="mSi">Sí, quitar</button></div>`);
   c.querySelector('#mNo').onclick = cerrarModal;
-  c.querySelector('#mSi').onclick = async () => { await api.materiales.borrar(S.material.id); cerrarModal(); await cargarMateriales(); verMaterial(null); };
-};
+  c.querySelector('#mSi').onclick = async () => {
+    await api.materiales.borrarVarios(ids);
+    S.fuentes = S.fuentes.filter((f) => !(f.tipo === 'material' && ids.includes(f.materialId))); pintarFuentes();
+    cerrarModal();
+    if (S.material && ids.includes(S.material.id)) verMaterial(null);
+    await cargarMateriales();
+  };
+}
 function alertaSimple(titulo, texto) {
   const c = modal(`<h2>${esc(titulo)}</h2><p>${esc(texto)}</p><div class="acciones"><button class="btn" id="mSi">Vale</button></div>`);
   c.querySelector('#mSi').onclick = cerrarModal;

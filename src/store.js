@@ -15,6 +15,7 @@ const DEFAULTS = {
   // Saldo de la cuenta de la API: lo anotan los padres; la app resta el gasto estimado.
   saldo: { recargado: 0, gastado: 0, aviso: 1 },
   guardarApuntes: true, // guardar copia de las páginas importadas para reutilizarlas
+  apuntes: null, // biblioteca de apuntes de cada alumno: [{ perfilId, tipo, ruta, nombre, fecha }]
 };
 
 class Store {
@@ -29,6 +30,49 @@ class Store {
       // Si el archivo está dañado se guarda una copia y se empieza de cero.
       try { fs.copyFileSync(this.file, this.file + '.danado'); } catch (_) {}
     }
+  }
+
+  // ---- Biblioteca de apuntes ----
+  // Se guarda cada apunte en cuanto se añade, se haya generado algo con él o no.
+  bibliotecaApuntes() {
+    if (!Array.isArray(this.data.apuntes)) {
+      // Migración desde versiones que solo los guardaban dentro de cada material.
+      const vistos = new Set(); this.data.apuntes = [];
+      for (const m of this.data.materiales) {
+        for (const f of m.fuentesGuardadas || []) {
+          const k = m.perfilId + '|' + f.ruta;
+          if (vistos.has(k)) continue;
+          vistos.add(k);
+          this.data.apuntes.push({ perfilId: m.perfilId, tipo: f.tipo, ruta: f.ruta, nombre: f.nombre, fecha: m.creado });
+        }
+      }
+    }
+    return this.data.apuntes;
+  }
+
+  addApunte(perfilId, f) {
+    const lib = this.bibliotecaApuntes();
+    if (!perfilId || !f || !f.ruta) return;
+    const previo = lib.find((a) => a.perfilId === perfilId && a.ruta === f.ruta);
+    if (previo) { previo.fecha = new Date().toISOString(); previo.nombre = f.nombre || previo.nombre; } else {
+      lib.push({ perfilId, tipo: f.tipo, ruta: f.ruta, nombre: f.nombre, fecha: new Date().toISOString() });
+    }
+    this.save();
+  }
+
+  quitarApuntes(perfilId, rutas) {
+    const set = new Set(rutas);
+    this.data.apuntes = this.bibliotecaApuntes().filter((a) => !(a.perfilId === perfilId && set.has(a.ruta)));
+    for (const m of this.data.materiales) {
+      if (m.perfilId === perfilId && m.fuentesGuardadas) m.fuentesGuardadas = m.fuentesGuardadas.filter((f) => !set.has(f.ruta));
+    }
+    this.save();
+  }
+
+  // ¿Alguien sigue usando esta copia guardada?
+  rutaEnUso(ruta) {
+    return this.bibliotecaApuntes().some((a) => a.ruta === ruta)
+      || this.data.materiales.some((m) => (m.fuentesGuardadas || []).some((f) => f.ruta === ruta));
   }
 
   save() {

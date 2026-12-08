@@ -17,6 +17,8 @@ s.addMaterial({ perfilId: p.id, coste: 0.14, ...require('./fixture'), fuentesGua
 ] });
 let ultimaPeticion = null;
 const mockListo = require('./mock-api')((b) => { ultimaPeticion = b; }).then((srv) => { process.env.ESTUDIA_API_URL = `http://127.0.0.1:${srv.address().port}`; });
+// El diálogo de Windows para elegir archivos no se puede pulsar en las pruebas.
+require('electron').dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [global.__archivoPrueba] });
 require('../main.js');
 app.on('web-contents-created', (_e, wc) => wc.on('console-message', (ev) => console.log('RENDERER:', ev.message || ev)));
 const out = process.env.OUT || os.tmpdir();
@@ -103,6 +105,23 @@ app.whenReady().then(async () => {
     console.log('OCR (' + (Date.now() - t0) + ' ms):', ocr.replace(/\s+/g, ' ').slice(0, 160));
     await js(`document.querySelector('#motor [data-motor=ia]').click()`);
     await js(`document.querySelector('#listaMateriales li[data-id]:last-child').click()`); await wait(300);
+    // Fallos de la v0.5: apunte añadido sin generar nada, ejercicios desde un material, quitar y vaciar materiales
+    const nuevoTxt = path.join(dir, 'Resumen tema 2 ingles.txt');
+    fs.writeFileSync(nuevoTxt, 'My family. My mother is a teacher. My father is a doctor. I have got a brother and a sister. We live in a big house near the park. The house has got a garden.');
+    global.__archivoPrueba = nuevoTxt;
+    await js(`document.getElementById('btnArchivos').click()`); await wait(500);
+    await js(`document.getElementById('btnApuntes').click()`); await wait(500);
+    console.log('APUNTE SIN USAR LISTADO:', await js(`[...document.querySelectorAll('.tabla-apuntes b')].map((b) => b.textContent).join(' | ')`));
+    await js(`document.getElementById('mNo').click()`); await wait(200);
+    await js(`S.fuentes = []; pintarFuentes(); document.querySelector('#motor [data-motor=local]').click(); document.querySelector('#listaMateriales li[data-id]').click()`); await wait(300);
+    await js(`document.querySelector('.tipo[data-tipo=ejercicios]').click()`); await wait(1500);
+    console.log('EJERCICIOS DESDE MATERIAL:', await js(`(document.getElementById('genError').innerText || 'OK') + ' | fuentes: ' + [...document.querySelectorAll('#listaFuentes span')].map((x) => x.textContent).join(', ') + ' | preguntas: ' + document.querySelectorAll('#contenido .pregunta').length`));
+    const antes = await js(`S.materiales.length`);
+    await js(`document.querySelector('#listaMateriales [data-quitar-mat]').click()`); await wait(300);
+    await shot('10-quitar-material');
+    await js(`document.getElementById('mSi').click()`); await wait(500);
+    console.log('QUITAR 1 MATERIAL:', antes, '->', await js(`S.materiales.length`));
+    await js(`document.querySelector('#motor [data-motor=ia]').click(); document.querySelector('#listaMateriales li[data-id]:last-child').click()`); await wait(300);
     // Examen online nuevo con la IA simulada: 15 preguntas, difícil
     await js(`document.getElementById('btnExamenOnline').click()`); await wait(400);
     await js(`document.querySelector('#cMotor [data-motor=ia]').click(); document.getElementById('cNum').value='15'; document.getElementById('cDif').value='dificil';`);
@@ -134,6 +153,9 @@ app.whenReady().then(async () => {
     await exportarPDF(BrowserWindow, fx, { color: true, conSoluciones: true, alumno: 'Lucía' }, path.join(out, 'color.pdf'));
     await exportarPDF(BrowserWindow, fx, { color: false, alumno: 'Lucía' }, path.join(out, 'bn.pdf'));
     console.log('PDF OK');
+    await js(`document.getElementById('btnVaciarMat').click()`); await wait(300);
+    await js(`document.getElementById('mSi').click()`); await wait(500);
+    console.log('VACIAR LISTA:', await js(`S.materiales.length`), '| apuntes conservados:', (await js(`api.apuntes.list(S.perfil.id)`)).lista.length);
     await js(`api.abrirAulaVirtual()`); await wait(3000);
     const nav = BrowserWindow.getAllWindows().find((w) => w !== win && w.isVisible());
     console.log('NAVEGADOR:', nav ? nav.getTitle() : 'NO');
