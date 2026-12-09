@@ -190,3 +190,17 @@ label { display: block; font-size: .9em; font-weight: 600; }
 .chip { border: 1px solid #c9d2ee; background: #f3f6ff; border-radius: 14px; padding: 3px 10px; font-size: 13px; cursor: pointer; }
 .chip .x { border: 0; background: none; cursor: pointer; color: #c0392b; }
 textarea { width: 100%; font: inherit; border: 1.5px solid #ccd3e6; border-radius: 8px; padding: 8px; box-sizing: border-box; }
+
+/* Resúmenes y esquemas con formato (Markdown) */
+.papel .doc h2 { margin-top: 18px; } .papel .doc h3 { color: var(--verde, #1b7a4b); margin: 14px 0 4px; }
+.papel .doc table { border-collapse: collapse; width: 100%; margin: 10px 0; }
+.papel .doc th, .papel .doc td { border: 1px solid #c9d2ee; padding: 6px 9px; text-align: left; vertical-align: top; }
+.papel .doc th { background: #eef3ff; }
+.papel .doc blockquote { margin: 10px 0; padding: 6px 14px; background: #fff6e5; border-left: 4px solid #e0a01a; border-radius: 6px; }
+.papel .doc ul, .papel .doc ol { padding-left: 24px; } .papel .doc li { margin-bottom: 3px; }
+.papel .doc-esquema > ul > li { font-weight: 700; } .papel .doc-esquema ul ul li { font-weight: normal; }
+
+.tabla-scroll { max-height: 260px; overflow: auto; border: 1px solid #e3e6f0; border-radius: 8px; }
+.tabla-consumo { width: 100%; border-collapse: collapse; font-size: 13px; }
+.tabla-consumo th, .tabla-consumo td { padding: 5px 7px; border-bottom: 1px solid #eef0f6; text-align: left; vertical-align: top; }
+.historial { margin: 4px 0 8px; padding-left: 20px; font-size: 14px; }

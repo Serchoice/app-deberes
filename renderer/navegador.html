@@ -12,7 +12,7 @@
   button.imp { background: #ffb020; color: #222; font-weight: 700; }
   button:disabled { opacity: .4; cursor: default; }
   input { flex: 1; min-width: 120px; border: 0; border-radius: 8px; padding: 8px 10px; font-size: 13px; }
-  #aviso { position: fixed; right: 12px; top: 62px; background: #1b7a4b; padding: 8px 14px; border-radius: 8px; display: none; }
+  #aviso { position: fixed; right: 12px; top: 62px; max-width: 520px; background: #1b7a4b; padding: 8px 14px; border-radius: 8px; display: none; }
 </style>
 </head>
 <body>
@@ -22,8 +22,9 @@
   <button id="recargar" title="Recargar">⟳</button>
   <button id="inicio" title="Aula Virtual">🏠</button>
   <input id="url" spellcheck="false">
-  <button class="imp" id="imgBtn" title="Añade lo que se ve en pantalla como imagen">📸 Importar como imagen</button>
-  <button class="imp" id="txtBtn" title="Añade el texto de esta página">📄 Importar texto</button>
+  <button class="imp" id="pdfBtn" title="Guarda la página completa en PDF: texto, tablas e imágenes, también lo que no se ve en pantalla">📄 Importar página completa</button>
+  <button class="imp" id="imgBtn" title="Captura la página entera como imágenes (bajando por ella)">📸 Importar como imagen</button>
+  <button id="txtBtn" title="Añade solo el texto de esta página">🔤 Solo texto</button>
   <button id="salirBtn" title="Cierra la sesión del Aula Virtual en este equipo">Cerrar sesión</button>
 </div>
 <div id="aviso"></div>

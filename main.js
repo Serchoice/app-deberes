@@ -5,7 +5,9 @@ const fs = require('fs');
 const crypto = require('crypto');
 const { Store } = require('./src/store');
 const { fuenteABloques, tipoDeArchivo } = require('./src/extract');
-const { generarMaterial, limpiar } = require('./src/ai');
+const { generarMaterial, mejorarMaterial, comprobarModelo, limpiar, ESFUERZOS } = require('./src/ai');
+const AIv07 = require('./src/ai-v07');
+const Cob = require('./src/cobertura');
 const { generarLocal } = require('./src/local');
 const { prepararJuegos } = require('./src/juegos');
 const conJuegos = (datos, opciones) => ({ ...datos, preguntas: prepararJuegos(datos.preguntas, { semilla: Date.now() & 0xffff, dificultad: opciones.dificultad }) });
@@ -130,27 +132,110 @@ async function destacadosDePagina(wc) {
   try { return D.unir(await wc.executeJavaScript(SCRIPT_DESTACADOS, true)); } catch (_) { return []; }
 }
 
+// Página entera como imágenes: se va bajando por la página (o por el visor del
+// libro si tiene su propia barra de desplazamiento) y se hace una captura por tramo.
+const SCRIPT_DESPLAZAR = (accion, pos) => `(() => {
+  const docs = [document];
+  for (const f of document.querySelectorAll('iframe')) { try { if (f.contentDocument && f.contentDocument.body) docs.push(f.contentDocument); } catch (e) {} }
+  let el = document.querySelector('[data-estudia-scroll]');
+  if (!el) {
+    const raiz = document.scrollingElement || document.documentElement;
+    if (raiz.scrollHeight > innerHeight + 60) el = raiz;
+    else {
+      let mejor = null; let area = 0;
+      for (const d of docs) for (const e of d.querySelectorAll('*')) {
+        if (e.scrollHeight <= e.clientHeight + 60 || e.clientHeight < innerHeight * 0.35) continue;
+        const oy = (d.defaultView || window).getComputedStyle(e).overflowY;
+        if (!/(auto|scroll|overlay)/.test(oy)) continue;
+        const a = e.clientHeight * e.clientWidth; if (a > area) { area = a; mejor = e; }
+      }
+      el = mejor;
+    }
+    if (el && el.setAttribute) el.setAttribute('data-estudia-scroll', '1');
+  }
+  if (!el) return { total: 0, vista: innerHeight, pos: 0, interno: false };
+  if (${JSON.stringify(accion)} === 'ir') el.scrollTop = ${Number(pos) || 0};
+  if (${JSON.stringify(accion)} === 'fin') el.removeAttribute('data-estudia-scroll');
+  const raiz = el === (document.scrollingElement || document.documentElement);
+  return { total: el.scrollHeight, vista: raiz ? innerHeight : el.clientHeight, pos: el.scrollTop, interno: !raiz };
+})()`;
+
+// Para el PDF: si el contenido está dentro de un visor con barra propia, se «despliega»
+// un momento (altura automática, sin barra) para que se imprima entero, y luego se deja como estaba.
+const SCRIPT_DESPLEGAR = (desplegar) => `(() => {
+  if (!${desplegar}) {
+    for (const e of document.querySelectorAll('[data-estudia-estilo]')) { e.setAttribute('style', e.getAttribute('data-estudia-estilo')); e.removeAttribute('data-estudia-estilo'); }
+    for (const e of document.querySelectorAll('[data-estudia-sinestilo]')) { e.removeAttribute('style'); e.removeAttribute('data-estudia-sinestilo'); }
+    return true;
+  }
+  const el = document.querySelector('[data-estudia-scroll]');
+  if (!el || el === document.scrollingElement || el === document.documentElement || el.ownerDocument !== document) return false;
+  for (let e = el; e && e.nodeType === 1; e = e.parentElement) {
+    if (e.hasAttribute('style')) e.setAttribute('data-estudia-estilo', e.getAttribute('style')); else e.setAttribute('data-estudia-sinestilo', '1');
+    e.style.setProperty('height', 'auto', 'important'); e.style.setProperty('max-height', 'none', 'important');
+    e.style.setProperty('overflow', 'visible', 'important');
+  }
+  return true;
+})()`;
+
+async function capturarEntera(wc, maxTramos = 12) {
+  const info = await wc.executeJavaScript(SCRIPT_DESPLAZAR('info'), true);
+  if (!info.total || info.total <= info.vista + 10) return { imagenes: [await wc.capturePage()], interno: info.interno };
+  const inicio = info.pos; const paso = Math.max(200, Math.floor(info.vista * 0.9));
+  const imagenes = [];
+  for (let pos = 0, k = 0; k < maxTramos; k++, pos += paso) {
+    const r = await wc.executeJavaScript(SCRIPT_DESPLAZAR('ir', pos), true);
+    await new Promise((res) => setTimeout(res, 450)); // deja cargar imágenes que aparecen al bajar
+    imagenes.push(await wc.capturePage());
+    if (r.pos + r.vista >= r.total - 5) break;
+  }
+  await wc.executeJavaScript(SCRIPT_DESPLAZAR('ir', inicio), true);
+  await wc.executeJavaScript(SCRIPT_DESPLAZAR('fin'), true);
+  return { imagenes, interno: info.interno, cortado: imagenes.length >= maxTramos };
+}
+
 ipcMain.handle('nav:importar', async (_e, modo) => {
   if (!navegador) return null;
   const wc = navegador.vista.webContents;
   const nombre = (wc.getTitle() || 'Página del Aula Virtual').slice(0, 80);
-  let fuente;
+  let fuentes; let aviso = '';
   const destacados = await destacadosDePagina(wc);
   if (modo === 'texto') {
     const texto = await wc.executeJavaScript('document.body ? document.body.innerText : ""', true);
     if (!texto || texto.trim().length < 20) throw new Error('Esta página no tiene texto que se pueda copiar. Usa "Importar como imagen".');
-    fuente = { tipo: 'texto', nombre, texto: texto.slice(0, 200000), destacados };
+    fuentes = [{ tipo: 'texto', nombre, texto: texto.slice(0, 200000), destacados }];
+  } else if (modo === 'pdf') {
+    // Página completa en PDF: texto, tablas e imágenes, también lo que no se ve en pantalla.
+    const info = await wc.executeJavaScript(SCRIPT_DESPLAZAR('info'), true).catch(() => ({}));
+    const desplegado = info.interno ? await wc.executeJavaScript(SCRIPT_DESPLEGAR(true), true).catch(() => false) : false;
+    let pdf;
+    try { pdf = await wc.printToPDF({ printBackground: true, pageSize: 'A4', margins: { marginType: 'default' } }); } finally {
+      if (desplegado) await wc.executeJavaScript(SCRIPT_DESPLEGAR(false), true).catch(() => {});
+      await wc.executeJavaScript(SCRIPT_DESPLAZAR('fin'), true).catch(() => {});
+    }
+    const dir = store.data.guardarApuntes ? dirFuentes() : fs.mkdtempSync(path.join(app.getPath('temp'), 'estudia-pagina-'));
+    fs.mkdirSync(dir, { recursive: true });
+    const ruta = path.join(dir, `${crypto.randomUUID()}.pdf`);
+    fs.writeFileSync(ruta, pdf);
+    guardarDestacados(ruta, destacados);
+    fuentes = [{ tipo: 'archivo', ruta, nombre: `${nombre.replace(/[\\/:*?"<>|]/g, '')}.pdf`, destacados }];
+    if (info.interno && !desplegado) aviso = 'Esta página tiene un visor con su propia barra: si en el PDF falta algo, usa también «Importar como imagen».';
   } else {
-    const img = await wc.capturePage();
-    fuente = { tipo: 'captura', nombre, png: img.toPNG().toString('base64'), miniatura: img.resize({ width: 220 }).toDataURL(), destacados };
+    const { imagenes, cortado } = await capturarEntera(wc);
+    const n = imagenes.length;
+    fuentes = imagenes.map((img, i) => ({ tipo: 'captura', nombre: n > 1 ? `${nombre} (parte ${i + 1} de ${n})` : nombre,
+      png: img.toPNG().toString('base64'), miniatura: img.resize({ width: 220 }).toDataURL(), destacados: i === 0 ? destacados : [] }));
+    if (cortado) aviso = 'La página es muy larga: he importado las primeras 12 pantallas.';
   }
-  // Se guarda ya en «Mis apuntes» (si está activada la opción de guardar copias).
-  if (store.data.guardarApuntes && perfilActivo) {
-    const [g] = persistirFuentes([fuente]);
-    if (g) { store.addApunte(perfilActivo, g); fuente = { ...g, miniatura: fuente.miniatura }; }
+  for (let fuente of fuentes) {
+    // Se guarda ya en «Mis apuntes» (si está activada la opción de guardar copias).
+    if (store.data.guardarApuntes && perfilActivo) {
+      const [g] = persistirFuentes([fuente]);
+      if (g) { store.addApunte(perfilActivo, g); fuente = { ...g, miniatura: fuente.miniatura }; }
+    }
+    ventana.webContents.send('fuente:nueva', fuente);
   }
-  ventana.webContents.send('fuente:nueva', fuente);
-  return { ok: true, nombre };
+  return { ok: true, nombre: fuentes.length > 1 ? `${nombre} (${fuentes.length} partes)` : fuentes[0].nombre, aviso };
 });
 ipcMain.handle('nav:cerrarSesion', async () => {
   await session.fromPartition('persist:aulavirtual').clearStorageData();
@@ -353,24 +438,26 @@ function recuperarFuente(f) {
   if (!f || !f.ruta || !fs.existsSync(f.ruta)) return null;
   if (f.tipo === 'captura-guardada') return { tipo: 'captura', nombre: f.nombre, png: fs.readFileSync(f.ruta).toString('base64'), destacados: leerDestacados(f.ruta) };
   if (f.tipo === 'texto-guardado') return { tipo: 'texto', nombre: f.nombre, texto: fs.readFileSync(f.ruta, 'utf8'), destacados: leerDestacados(f.ruta) };
-  return { tipo: 'archivo', ruta: f.ruta, nombre: f.nombre };
+  const destacados = leerDestacados(f.ruta);
+  return { tipo: 'archivo', ruta: f.ruta, nombre: f.nombre, ...(destacados.length ? { destacados } : {}) };
 }
 
 async function generarYGuardar({ perfil, tipo, bloques, opciones, extra }) {
   let r;
   try {
-    r = await generarMaterial({ apiKey: store.data.apiKey, perfil, tipo, bloques, opciones });
+    r = await generarMaterial({ apiKey: store.data.apiKey, perfil, tipo, bloques, opciones: { esfuerzo: store.data.esfuerzo, ...opciones } });
   } catch (e) {
     if (e && e.coste) store.anotarGasto(e.coste); // también se paga una respuesta fallida
     throw e;
   }
-  const { coste, tokens } = r;
+  const { coste, tokens, medicion } = r;
+  store.anotarConsumo({ accion: tipo, coste, tokens, ...medicion });
   let datos = conJuegos(r.datos, opciones);
   if (estado.muestra) datos = recortarMuestra(datos);
   store.anotarGasto(coste);
   return store.addMaterial({
     muestra: estado.muestra || undefined,
-    perfilId: perfil.id, tipo, datos, coste, tokens, materia: opciones.materia || datos.materia || '',
+    perfilId: perfil.id, tipo, datos, coste, tokens, medicion, modelo: medicion.modelo, materia: opciones.materia || datos.materia || '',
     config: { numPreguntas: opciones.numPreguntas || null, dificultad: opciones.dificultad || null, tiposPregunta: opciones.tiposPregunta || null },
     ...extra,
   });
@@ -401,9 +488,16 @@ function destacadosDeMaterial(d) {
   return (d.lo_mas_importante || []).map((texto) => ({ texto, motivos: ['aviso'] }));
 }
 
+// Markdown → texto plano (para el modo sin IA y para buscar conceptos).
+function mdATexto(md) {
+  return String(md || '').replace(/^#{1,6}\s+/gm, '').replace(/\*\*|__|\*|`/g, '').replace(/^>\s?/gm, '')
+    .replace(/^\s*[-+]\s+/gm, '• ').replace(/^\|?\s*:?-{3,}.*$/gm, '').replace(/\|/g, ' · ');
+}
+
 function textoDeMaterial(d) {
   return [
     d.titulo,
+    mdATexto(d.contenido_markdown),
     ...(d.lo_mas_importante || []).map((x) => `Recuerda: ${x}`),
     ...(d.secciones || []).map((s) => `${s.titulo}\n${s.texto}\n${(s.puntos_clave || []).join('. ')}.`),
     ...(d.vocabulario || []).map((v) => `${v.termino} es ${String(v.definicion).replace(/^[A-ZÁÉÍÓÚ]/, (c) => c.toLowerCase())}.`),
@@ -438,7 +532,7 @@ ipcMain.handle('generar', async (_e, { perfilId, tipo, fuentes, opciones }) => {
   const normales = fuentes.filter((f) => f.tipo !== 'material');
   const heredadas = deMateriales.flatMap((m) => m.fuentesGuardadas || []).filter((f) => !normales.some((n) => n.ruta === f.ruta));
   const reales = [...normales, ...heredadas].map((f) => {
-    const real = f.tipo === 'captura-guardada' || f.tipo === 'texto-guardado' ? recuperarFuente(f) : f;
+    const real = ['captura-guardada', 'texto-guardado', 'archivo'].includes(f.tipo) ? recuperarFuente(f) : f;
     if (!real && heredadas.includes(f)) return null;
     if (!real) throw new Error(`"${f.nombre}" ya no está guardado. Quítalo de la lista.`);
     return real;
@@ -457,6 +551,128 @@ ipcMain.handle('generar', async (_e, { perfilId, tipo, fuentes, opciones }) => {
   const mat = await generarYGuardar({ perfil, tipo, bloques, opciones, extra });
   if (estado.muestra) store.demoGastarUso();
   return mat;
+});
+
+// ---------- «Mejorar este resumen» (cambios sucesivos, con deshacer) ----------
+// Los materiales antiguos (por secciones) se pasan a Markdown la primera vez.
+function aMarkdown(d) {
+  if (d.contenido_markdown) return d.contenido_markdown;
+  const partes = [];
+  if (d.introduccion) partes.push(d.introduccion);
+  for (const s of d.secciones || []) {
+    partes.push(`## ${s.titulo}\n\n${s.texto}`);
+    if ((s.puntos_clave || []).length) partes.push(`> **Para recordar:**\n${s.puntos_clave.map((x) => `> - ${x}`).join('\n')}`);
+  }
+  if ((d.esquema || []).length) partes.push(d.esquema.map((e) => `- **${e.idea}**\n${(e.subideas || []).map((x) => `  - ${x}`).join('\n')}`).join('\n'));
+  return partes.join('\n\n');
+}
+
+async function bloquesDeApuntes(mat) {
+  const bloques = [];
+  const guardadas = (mat.fuentesGuardadas || []).map(recuperarFuente).filter(Boolean);
+  for (const f of guardadas) { try { bloques.push(...await fuenteABloques(f)); } catch (_) { /* archivo movido o borrado */ } }
+  bloques.push(...await bloquesDestacados(guardadas));
+  return bloques;
+}
+
+ipcMain.handle('materiales:mejorar', async (_e, { materialId, instruccion, conApuntes }) => {
+  exigeCompleto();
+  const mat = store.getMaterial(materialId);
+  if (!mat) throw new Error('No encuentro ese material.');
+  if (!String(instruccion || '').trim()) throw new Error('Escribe qué quieres cambiar.');
+  const perfil = store.listPerfiles().find((p) => p.id === mat.perfilId);
+  const datos = { ...mat.datos, contenido_markdown: aMarkdown(mat.datos) };
+  let r;
+  try {
+    r = await mejorarMaterial({ apiKey: store.data.apiKey, perfil, tipo: mat.tipo, datos, instruccion: String(instruccion).slice(0, 2000),
+      bloques: conApuntes ? await bloquesDeApuntes(mat) : [], esfuerzo: store.data.esfuerzo });
+  } catch (e) {
+    if (e && e.coste) store.anotarGasto(e.coste);
+    throw e;
+  }
+  store.anotarGasto(r.coste);
+  store.anotarConsumo({ accion: 'mejorar', coste: r.coste, tokens: r.tokens, ...r.medicion, conApuntes: !!conApuntes });
+  mat.versiones = [...(mat.versiones || []), { fecha: new Date().toISOString(), datos: mat.datos, instruccion: null }].slice(-15);
+  mat.datos = {
+    ...mat.datos, contenido_markdown: r.contenido_markdown,
+    ...(r.lo_mas_importante.length ? { lo_mas_importante: r.lo_mas_importante } : {}),
+    ...(mat.datos.contenido_markdown ? {} : { secciones: [], esquema: [], introduccion: '' }),
+  };
+  mat.mejoras = [...(mat.mejoras || []), { fecha: new Date().toISOString(), instruccion, explicacion: r.explicacion, coste: r.coste, parcial: r.parcial }];
+  mat.coste = Math.round(((mat.coste || 0) + r.coste) * 10000) / 10000;
+  store.save();
+  return { material: mat, explicacion: r.explicacion, coste: r.coste, parcial: r.parcial };
+});
+
+ipcMain.handle('materiales:deshacer', (_e, materialId) => {
+  exigeCompleto();
+  const mat = store.getMaterial(materialId);
+  if (!mat || !(mat.versiones || []).length) throw new Error('No hay cambios que deshacer.');
+  mat.datos = mat.versiones.pop().datos;
+  if (mat.mejoras) mat.mejoras.pop();
+  store.save();
+  return mat;
+});
+
+// ---------- Calidad de la IA: razonamiento, consumo real, modelo y comparador ----------
+ipcMain.handle('ia:esfuerzo', (_e, v) => {
+  if (v === undefined) { exigeCompleto(); return store.data.esfuerzo || 'high'; }
+  exigePadres();
+  if (!ESFUERZOS.includes(v)) throw new Error('Nivel no válido.');
+  store.data.esfuerzo = v; store.save(); return v;
+});
+ipcMain.handle('ia:consumo', () => { exigeCompleto(); return store.data.consumo || []; });
+ipcMain.handle('ia:comprobarModelo', async () => {
+  exigeCompleto();
+  if (!store.data.apiKey) throw new Error('Falta la clave de la API.');
+  return comprobarModelo(store.data.apiKey);
+});
+
+// Comparador: el mismo resumen con la versión anterior (v0.7) y con la nueva,
+// midiendo tokens, coste, tiempo y qué conceptos de los apuntes faltan en cada uno.
+ipcMain.handle('ia:comparar', async (_e, { perfilId, fuentes, opciones = {} }) => {
+  exigePadres();
+  const perfil = store.listPerfiles().find((p) => p.id === perfilId);
+  if (!perfil) throw new Error('Elige primero un alumno.');
+  const reales = (fuentes || []).filter((f) => f.tipo !== 'material').map((f) => (f.tipo === 'captura-guardada' || f.tipo === 'texto-guardado' ? recuperarFuente(f) : f)).filter(Boolean);
+  if (!reales.length) throw new Error('Marca en el paso 1 los apuntes con los que comparar.');
+  const bloques = [];
+  for (const f of reales) bloques.push(...await fuenteABloques(f));
+  const bloquesNuevos = [...bloques, ...await bloquesDestacados(reales)];
+  // Conceptos de los apuntes (las fotos se leen con OCR).
+  const textos = []; let destacados = [];
+  for (const f of reales) { try { const r = await leer.leerFuente(f); textos.push(r.texto); destacados = destacados.concat(r.destacados); } catch (_) {} }
+  const conceptos = Cob.conceptosDe(textos, destacados);
+  const op = { materia: opciones.materia || '', indicaciones: opciones.indicaciones || '', infantil: !!opciones.infantil };
+  const extra = { fuentes: reales.map((f) => f.nombre), fuentesGuardadas: persistirFuentes((fuentes || []).filter((f) => f.tipo !== 'material')) };
+  const ejecutar = async (etiqueta, fn) => {
+    try {
+      const r = await fn();
+      store.anotarGasto(r.coste);
+      const med = r.medicion || { modelo: '?', esfuerzo: 'medium', maxTokens: 32000 };
+      store.anotarConsumo({ accion: `comparar-${etiqueta}`, coste: r.coste, tokens: r.tokens, ...med });
+      const datos = { ...r.datos, titulo: `${r.datos.titulo} (${etiqueta === 'antes' ? 'prueba v0.7' : 'prueba v0.8'})` };
+      const mat = store.addMaterial({ perfilId: perfil.id, tipo: 'resumen', datos, coste: r.coste, tokens: r.tokens, medicion: med, modelo: med.modelo, materia: op.materia, prueba: etiqueta, ...extra });
+      const texto = Cob.textoMaterial(datos);
+      return { ok: true, materialId: mat.id, coste: r.coste, tokens: r.tokens, medicion: med, palabras: Cob.contarPalabras(texto), cobertura: Cob.cobertura(conceptos, texto) };
+    } catch (e) {
+      if (e && e.coste) store.anotarGasto(e.coste);
+      return { ok: false, error: e.message };
+    }
+  };
+  const t0 = Date.now();
+  const antes = await ejecutar('antes', async () => {
+    const t = Date.now();
+    const r = await AIv07.generarMaterial({ apiKey: store.data.apiKey, perfil, tipo: 'resumen', bloques, opciones: op });
+    return { ...r, medicion: { modelo: AIv07.MODELO, pedido: AIv07.MODELO, esfuerzo: 'medium', maxTokens: 32000, segundos: Math.round((Date.now() - t) / 100) / 10 } };
+  });
+  const despues = await ejecutar('despues', () => generarMaterial({ apiKey: store.data.apiKey, perfil, tipo: 'resumen', bloques: bloquesNuevos, opciones: { ...op, esfuerzo: store.data.esfuerzo } }));
+  const informe = { fecha: new Date().toISOString(), fuentes: reales.map((f) => f.nombre), conceptos: conceptos.length, antes, despues, segundos: Math.round((Date.now() - t0) / 1000) };
+  try {
+    const dir = path.join(app.getPath('userData'), 'comparativas'); fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, `comparativa-${Date.now()}.json`), JSON.stringify(informe, null, 2));
+  } catch (_) {}
+  return informe;
 });
 
 // Examen online nuevo, configurado, sobre el mismo tema que un material ya hecho.

@@ -75,6 +75,40 @@ app.whenReady().then(async () => {
     console.log('FUENTES REUTILIZADAS:', await js(`document.querySelectorAll('#listaFuentes li').length`));
     await js(`document.querySelector('.tipo[data-tipo=resumen]').click()`); await wait(2000);
     console.log('RESUMEN CON APUNTES GUARDADOS:', await js(`document.getElementById('genError').innerText || 'OK'`), '| imagen enviada:', JSON.stringify(ultimaPeticion).includes('"type":"image"'));
+    // v0.8: resumen con formato enriquecido, razonamiento alto, «Mejorar» y deshacer
+    console.log('V08 PETICION:', JSON.stringify({ effort: ultimaPeticion.output_config && ultimaPeticion.output_config.effort, max: ultimaPeticion.max_tokens, md: JSON.stringify(ultimaPeticion.output_config).includes('contenido_markdown') }));
+    console.log('V08 RENDER:', await js(`['tabla ' + document.querySelectorAll('#contenido .doc table').length, 'h2 ' + document.querySelectorAll('#contenido .doc h2').length, 'recuerda ' + document.querySelectorAll('#contenido .doc blockquote').length, 'strong ' + document.querySelectorAll('#contenido .doc strong').length, 'mejorar visible ' + !document.getElementById('btnMejorar').hidden].join(' | ')`));
+    await shot('13-resumen-v08');
+    await js(`document.getElementById('btnMejorar').click()`); await wait(400);
+    await js(`document.querySelector('[data-atajo]').click()`); await shot('14-mejorar');
+    await js(`document.getElementById('mSi').click()`); await wait(1500);
+    console.log('V08 MEJORAR:', await js(`[document.getElementById('ultimoCoste').innerText, 'ejemplo añadido ' + document.getElementById('contenido').innerText.includes('planta de judías'), 'versiones ' + (S.material.versiones || []).length].join(' | ')`));
+    await js(`document.getElementById('btnMejorar').click()`); await wait(400);
+    await js(`document.getElementById('mjDeshacer').click()`); await wait(800);
+    console.log('V08 DESHACER:', await js(`'ejemplo quitado ' + !document.getElementById('contenido').innerText.includes('planta de judías')`));
+    { const { exportarDOCX, exportarPDF } = require('../src/export'); const m = await js(`S.material`);
+      await exportarDOCX(m, { color: true, alumno: 'Lucía' }, path.join(out, 'resumen-v08.docx'));
+      await exportarPDF(BrowserWindow, m, { color: true, alumno: 'Lucía' }, path.join(out, 'resumen-v08.pdf'));
+      const html = (await require('mammoth').convertToHtml({ path: path.join(out, 'resumen-v08.docx') })).value;
+      console.log('V08 WORD:', ['tabla ' + (html.match(/<table/g) || []).length, 'negrita ' + html.includes('<strong>célula</strong>'), 'titulo ' + html.includes('Las funciones vitales')].join(' | ')); }
+    // Calidad de la IA (zona de padres): razonamiento, consumo, modelo, comparativa
+    await js(`void abrirCalidad()`); await wait(300);
+    await js(`document.getElementById('mClave').value='1234'; document.getElementById('mSi').click()`); await wait(700);
+    await js(`document.getElementById('qModelo').click()`); await wait(800);
+    console.log('V08 MODELO:', await js(`document.getElementById('qModeloRes').innerText`));
+    console.log('V08 CONSUMO filas:', await js(`document.querySelectorAll('.tabla-consumo tr').length - 1`));
+    await shot('15-calidad');
+    await js(`document.getElementById('qEsf').value='xhigh'; document.getElementById('mSi').click()`); await wait(400);
+    console.log('V08 ESFUERZO:', await js(`api.ia.esfuerzo()`));
+    await js(`void abrirCalidad()`); await wait(300);
+    if (await js(`!!document.getElementById('mClave')`)) { await js(`document.getElementById('mClave').value='1234'; document.getElementById('mSi').click()`); await wait(600); }
+    await js(`document.getElementById('qEsf').value='high'; document.getElementById('mSi').click()`); await wait(300);
+    await js(`void abrirCalidad()`); await wait(300);
+    if (await js(`!!document.getElementById('mClave')`)) { await js(`document.getElementById('mClave').value='1234'; document.getElementById('mSi').click()`); await wait(600); }
+    await js(`document.getElementById('qComparar').click()`); await wait(3000);
+    console.log('V08 COMPARAR:', await js(`document.getElementById('modalCaja').innerText.replace(/\s+/g, ' ').slice(0, 400)`));
+    await shot('16-comparar');
+    await js(`document.getElementById('mNo') && document.getElementById('mNo').click()`); await wait(200);
     await js(`document.getElementById('btnApuntes').click()`); await wait(500);
     await js(`document.querySelector('input[data-i]').click(); document.getElementById('aBorrar').click()`); await wait(300);
     await js(`document.getElementById('mSi').click()`); await wait(600);
@@ -213,6 +247,21 @@ app.whenReady().then(async () => {
     const nav = BrowserWindow.getAllWindows().find((w) => w !== win && w.isVisible());
     console.log('NAVEGADOR:', nav ? nav.getTitle() : 'NO');
     if (nav) fs.writeFileSync(path.join(out, '7-aula.png'), (await nav.webContents.capturePage()).toPNG());
+    // v0.8: importar la página ENTERA, también lo que está fuera de pantalla dentro de un visor con barra propia
+    if (nav) {
+      const { webContents } = require('electron');
+      const vista = webContents.getAllWebContents().find((w) => w !== nav.webContents && w !== win.webContents && /santillana|about:blank|chrome-error/.test(w.getURL() || 'about:blank'));
+      const largo = '<html><body style="margin:0;overflow:hidden"><div id="visor" style="height:100vh;overflow-y:auto">' + Array.from({ length: 40 }, (_, i) => `<h2>Apartado ${i + 1}</h2><p>Texto del apartado ${i + 1} con una <b>tabla</b>:</p><table border=1><tr><td>dato ${i + 1}</td></tr></table>`).join('') + '<p id="final">FINAL DE LA PÁGINA</p></div></body></html>';
+      await vista.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(largo)); await wait(800);
+      const antesN = await js(`S.fuentes.length`);
+      const rImg = await nav.webContents.executeJavaScript(`window.nav.importar('imagen')`); await wait(800);
+      const nuevas = await js(`S.fuentes.slice(${antesN}).map((f) => f.nombre)`);
+      console.log('V08 PAGINA ENTERA IMAGEN:', rImg && rImg.nombre, '| partes:', nuevas.length);
+      const rPdf = await nav.webContents.executeJavaScript(`window.nav.importar('pdf')`); await wait(500);
+      const fPdf = (await js(`S.fuentes`)).slice(-1)[0];
+      const txtPdf = await require('../src/leer').leerFuente(fPdf).then((r) => r.texto).catch((e) => 'ERR ' + e.message);
+      console.log('V08 PAGINA ENTERA PDF:', rPdf && rPdf.nombre, '| aviso:', rPdf && rPdf.aviso ? 'sí' : 'no', '| tiene el final:', /FINAL DE LA P/.test(txtPdf), '| apartado 40:', /Apartado 40/.test(txtPdf));
+    }
   } catch (e) { console.error('E2E FALLO', e); process.exitCode = 1; }
   app.quit();
 });

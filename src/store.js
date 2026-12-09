@@ -17,6 +17,8 @@ const DEFAULTS = {
   guardarApuntes: true, // guardar copia de las páginas importadas para reutilizarlas
   apuntes: null, // biblioteca de apuntes de cada alumno: [{ perfilId, tipo, ruta, nombre, fecha }]
   // Correo para enviar materiales. La contraseña se guarda cifrada por Windows (safeStorage).
+  esfuerzo: 'high', // nivel de razonamiento de la IA: medium | high | xhigh
+  consumo: [], // registro real de cada llamada a la IA: modelo, tokens, coste, tiempo
   correo: { modo: 'auto', nombre: '', email: '', smtp: null, claveCifrada: '', contactos: [] },
 };
 
@@ -199,6 +201,11 @@ class Store {
 
   deleteMaterial(id) {
     this.data.materiales = this.data.materiales.filter((m) => m.id !== id);
+    this.save();
+  }
+
+  anotarConsumo(e) {
+    this.data.consumo = [...(this.data.consumo || []), { fecha: new Date().toISOString(), ...e }].slice(-300);
     this.save();
   }
 

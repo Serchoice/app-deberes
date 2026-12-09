@@ -14,6 +14,23 @@
       .map((p) => `<p>${esc(p)}</p>`).join('');
   }
 
+  // Markdown (resúmenes y esquemas nuevos) → HTML. El HTML que venga dentro se
+  // muestra como texto (nunca se ejecuta) y los enlaces se quedan en texto.
+  let mdInst = null;
+  function mdAHtml(texto) {
+    if (!mdInst) {
+      const lib = (typeof window !== 'undefined' && window.marked) || (typeof require === 'function' ? require('marked') : null);
+      const { Marked } = lib;
+      mdInst = new Marked({ gfm: true, breaks: false });
+      mdInst.use({ renderer: {
+        html(t) { return esc(t.text || t.raw || ''); },
+        link(t) { return this.parser.parseInline(t.tokens); },
+        image(t) { return esc(t.text || ''); },
+      } });
+    }
+    return mdInst.parse(String(texto || ''));
+  }
+
   const NOMBRES = { resumen: 'Resumen', esquema: 'Esquema', ejercicios: 'Hoja de ejercicios', examen: 'Examen' };
 
   const ETIQ_JUEGO = { unir: '🔗 Unir', sopa_letras: '🔎 Sopa de letras', completar_palabra: '🔤 Completa la palabra', ordenar_frase: '🧩 Ordena la frase' };
@@ -78,6 +95,8 @@
       partes.push(`<section class="importante"><h3>⭐ Lo más importante</h3><ul>${d.lo_mas_importante.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></section>`);
     }
 
+    if (d.contenido_markdown) partes.push(`<section class="doc doc-${esc(tipo)}">${mdAHtml(d.contenido_markdown)}</section>`);
+
     for (const s of d.secciones || []) {
       partes.push(`<section class="seccion"><h2>${esc(s.titulo)}</h2>${parrafos(s.texto)}
         ${(s.puntos_clave || []).length ? `<div class="clave"><b>Para recordar</b><ul>${s.puntos_clave.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}</section>`);
@@ -121,6 +140,13 @@
     .tipo { font-size: 10pt; text-transform: uppercase; letter-spacing: 1px; color: #e0731a; font-weight: 700; }
     .datos { font-size: 9.5pt; text-align: right; }
     .intro { background: #eef3ff; border-radius: 6px; padding: 6px 12px; }
+    .doc h2 { font-size: 14pt; } .doc h3 { font-size: 12pt; color: #1b7a4b; margin: 12px 0 4px; page-break-after: avoid; } .doc h4 { font-size: 11pt; margin: 8px 0 2px; }
+    .doc table { border-collapse: collapse; width: 100%; margin: 8px 0; font-size: 10.5pt; page-break-inside: avoid; }
+    .doc th, .doc td { border: 1px solid #9fb8ef; padding: 4px 7px; vertical-align: top; text-align: left; }
+    .doc th { background: #eef3ff; }
+    .doc blockquote { margin: 8px 0; padding: 4px 12px; background: #fff6e5; border-left: 4px solid #e0a01a; page-break-inside: avoid; }
+    .doc strong { color: #14306f; } .doc ul, .doc ol { margin: 4px 0 6px; padding-left: 22px; } .doc li { margin-bottom: 2px; }
+    .doc-esquema > ul > li { font-weight: 600; } .doc-esquema ul ul li { font-weight: normal; }
     .clave { background: #fff6e5; border-left: 4px solid #e0a01a; padding: 4px 10px; margin: 6px 0; page-break-inside: avoid; }
     .clave ul { margin: 2px 0; }
     .arbol > li { margin-bottom: 6px; page-break-inside: avoid; }
@@ -166,7 +192,7 @@
       <body class="${opciones.color === false ? 'bn' : ''}">${materialHTML(mat, opciones)}</body></html>`;
   }
 
-  const api = { MARCA, materialHTML, documentoImpresion, esc, SELLO, NOMBRES };
+  const api = { mdAHtml, MARCA, materialHTML, documentoImpresion, esc, SELLO, NOMBRES };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Render = api;
 })(this);

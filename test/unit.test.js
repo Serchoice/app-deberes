@@ -243,3 +243,57 @@ test('modo muestra: solo un trozo, sin preguntas y con marca de agua', () => {
   const html = Render.materialHTML({ tipo: 'resumen', datos: d });
   assert.match(html, /class="marca-agua"/); assert.match(html, /class="bloqueado"/);
 });
+
+// ---------- v0.8: calidad de los resúmenes ----------
+const MD = '## 1. Las funciones vitales\n\nLos seres vivos **nacen**, crecen y mueren.\n\n- **Nutrición**: obtener energía.\n  - de los alimentos\n\n> **Recuerda:** la célula es la unidad de vida.\n\n| Reino | Ejemplo |\n|---|---|\n| Animales | perro |\n\n## 2. Clasificación\n\nTexto.\n\n## 3. Más\n\nOtro.\n\n<script>alert(1)</script>';
+test('v0.8 resumen en Markdown se ve con formato y sin HTML peligroso', () => {
+  global.marked = require('marked');
+  const html = Render.mdAHtml(MD);
+  assert.match(html, /<h2[^>]*>1\. Las funciones vitales<\/h2>/);
+  assert.match(html, /<table>/); assert.match(html, /<blockquote>/); assert.match(html, /<strong>nacen<\/strong>/);
+  assert.ok(!html.includes('<script>'));
+  const doc = Render.materialHTML({ tipo: 'resumen', datos: { titulo: 'T', contenido_markdown: MD, lo_mas_importante: ['La célula'] } }, { importante: true });
+  assert.match(doc, /class="doc doc-resumen"/);
+  // los materiales antiguos se siguen viendo igual
+  assert.match(Render.materialHTML(fx, {}), /seccion|pregunta/);
+});
+test('v0.8 Word con títulos, negritas, tablas y «Recuerda»', async () => {
+  const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'dx')), 'r.docx');
+  await exportarDOCX({ tipo: 'resumen', datos: { titulo: 'T', contenido_markdown: MD, lo_mas_importante: ['La célula'], vocabulario: [] } }, { color: true }, f);
+  const html = (await require('mammoth').convertToHtml({ path: f })).value;
+  assert.match(html, /<h2>(<strong>)?1\. Las funciones vitales/); assert.match(html, /<strong>nacen<\/strong>/);
+  assert.match(html, /<td><p>perro<\/p><\/td>/); assert.match(html, /Recuerda/);
+});
+test('v0.8 «Mejorar»: cambios puntuales sin rehacer todo', () => {
+  const { aplicarCambios } = require('../src/ai');
+  const r = aplicarCambios(MD, [
+    { accion: 'insertar_despues', buscar: 'crecen y mueren.', texto: ' *Ejemplo:* una planta.' },
+    { accion: 'reemplazar', buscar: 'Texto.', texto: 'Texto nuevo.' },
+    { accion: 'borrar', buscar: 'no existe', texto: '' },
+  ]);
+  assert.match(r.texto, /mueren\. \*Ejemplo:\* una planta\./); assert.match(r.texto, /Texto nuevo\./);
+  assert.equal(r.fallidos.length, 1);
+  assert.equal(aplicarCambios('a a', [{ accion: 'reemplazar', buscar: 'a', texto: 'b' }]).fallidos.length, 1); // ambiguo: no se toca
+});
+test('v0.8 comprobación de contenido perdido', () => {
+  const Cob = require('../src/cobertura');
+  const c = Cob.conceptosDe([fs.readFileSync(path.join(__dirname, 'texto-ejemplo.txt'), 'utf8')], []);
+  assert.ok(c.length >= 5);
+  const todo = Cob.cobertura(c, c.map((x) => x.texto).join('. '));
+  assert.equal(todo.porcentaje, 100);
+  const medio = Cob.cobertura(c, 'Formas de energía y fuentes renovables');
+  assert.ok(medio.porcentaje < 100 && medio.faltan.length > 0);
+});
+test('v0.8 modo muestra también recorta el resumen nuevo', () => {
+  const { recortarMuestra } = require('../src/muestra');
+  const d = recortarMuestra({ titulo: 'T', contenido_markdown: MD, lo_mas_importante: [] });
+  assert.ok(d.contenido_markdown.length < MD.length); assert.ok(!d.contenido_markdown.includes('## 3.'));
+});
+test('v0.8 Word importado conserva tablas', async () => {
+  const { Document, Packer, Paragraph, Table, TableRow, TableCell } = require('docx');
+  const doc = new Document({ sections: [{ children: [new Paragraph('Tema 1'), new Table({ rows: [new TableRow({ children: [new TableCell({ children: [new Paragraph('Reino')] }), new TableCell({ children: [new Paragraph('Ejemplo')] })] })] })] }] });
+  const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'dw')), 'a.docx'); fs.writeFileSync(f, await Packer.toBuffer(doc));
+  const { docxABloques } = require('../src/extract');
+  const b = await docxABloques(f, 'a.docx');
+  assert.ok(b.some((x) => x.type === 'text' && /<table>/.test(x.text) && /Reino/.test(x.text)));
+});

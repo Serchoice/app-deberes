@@ -114,8 +114,8 @@ async function abrirAjustes(primeraVez) {
     <div class="fila"><label style="flex:1">Saldo que hay ahora ($)<input id="mSaldo" type="text" inputmode="decimal" placeholder="${sa.recargado > 0 ? 'Solo si quieres corregirlo' : 'Ej.: 5'}"></label>
       <label style="flex:1">He recargado ($)<input id="mRecarga" type="text" inputmode="decimal" placeholder="Ej.: 10"></label>
       <label style="flex:1">Avisar si quedan menos de ($)<input id="mAviso" type="text" inputmode="decimal" value="${String(sa.aviso).replace('.', ',')}"></label></div>
-    <hr><h2>⏰ Descansos y ✉ correo</h2>
-    <div class="fila"><button class="btn sec" id="mDescansos">⏰ Configurar descansos</button><button class="btn sec" id="mCorreo">✉ Configurar correo</button></div>
+    <hr><h2>⏰ Descansos, ✉ correo y 🧠 calidad</h2>
+    <div class="fila"><button class="btn sec" id="mDescansos">⏰ Configurar descansos</button><button class="btn sec" id="mCorreo">✉ Configurar correo</button><button class="btn sec" id="mCalidad">🧠 Calidad de la IA y consumo</button></div>
     <hr><h2>Cambiar la clave del programa</h2>
     <input type="password" id="mAct" placeholder="Clave actual">
     <input type="password" id="mNue" placeholder="Clave nueva">
@@ -125,6 +125,7 @@ async function abrirAjustes(primeraVez) {
   c.querySelector('#mNo').onclick = cerrarZonaPadres;
   c.querySelector('#mDescansos').onclick = () => abrirDescansos();
   c.querySelector('#mCorreo').onclick = () => abrirCorreo();
+  c.querySelector('#mCalidad').onclick = () => abrirCalidad();
   c.querySelector('#mSi').onclick = async () => {
     try {
       const k = c.querySelector('#mApi').value.trim();
@@ -353,6 +354,94 @@ Un saludo${cf.nombre ? ',\n' + esc(cf.nombre) : '.'}</textarea></label>
   };
 }
 
+// ---------- «Mejorar este resumen» ----------
+const ATAJOS_MEJORA = ['Añade más ejemplos', 'Explica más fácil los conceptos difíciles, sin quitarlos', 'Añade una tabla resumen al final',
+  'Hazlo un poco más corto sin quitar conceptos', 'Revisa que no falte nada de los apuntes y añádelo'];
+function abrirMejorar() {
+  const m = S.material;
+  const hist = (m.mejoras || []).slice().reverse();
+  const c = modal(`<h2>✨ Mejorar este ${m.tipo === 'esquema' ? 'esquema' : 'resumen'}</h2>
+    <p class="nota">Pide los cambios como en el chat. Solo se cambia lo que pidas (no se rehace todo) y puedes pedir cambios uno detrás de otro.</p>
+    <div class="chips">${ATAJOS_MEJORA.map((a) => `<button class="chip" data-atajo="${esc(a)}">${esc(a)}</button>`).join('')}</div>
+    <textarea id="mjTexto" rows="3" placeholder="Ej.: añade los ejemplos del libro sobre los vertebrados y explica qué es la fotosíntesis"></textarea>
+    <label><input type="checkbox" id="mjApuntes"> Consultar también los apuntes originales (para añadir información que falte; gasta algo más)</label>
+    ${hist.length ? `<h2>Cambios hechos</h2><ul class="historial">${hist.slice(0, 6).map((h) => `<li>${esc(h.instruccion)}${h.explicacion ? ` — <small>${esc(h.explicacion)}</small>` : ''} <small>(${costeTxt(h.coste)})</small></li>`).join('')}</ul>` : ''}
+    <p class="error" id="mErr"></p>
+    <div class="acciones">${(m.versiones || []).length ? '<button class="btn sec" id="mjDeshacer">↩ Deshacer el último cambio</button>' : ''}<span class="sep"></span>
+      <button class="btn sec" id="mNo">Cerrar</button><button class="btn" id="mSi">✨ Aplicar</button></div>`);
+  c.querySelectorAll('[data-atajo]').forEach((b) => { b.onclick = () => { const t = c.querySelector('#mjTexto'); t.value = t.value ? `${t.value.trim()}. ${b.dataset.atajo}` : b.dataset.atajo; }; });
+  c.querySelector('#mNo').onclick = cerrarModal;
+  const d = c.querySelector('#mjDeshacer');
+  if (d) d.onclick = async () => { try { const mat = await api.materiales.deshacer(m.id); await cargarMateriales(); verMaterial(S.materiales.find((x) => x.id === mat.id) || mat); cerrarModal(); } catch (e) { c.querySelector('#mErr').textContent = msgError(e); } };
+  c.querySelector('#mSi').onclick = async () => {
+    const instruccion = c.querySelector('#mjTexto').value.trim();
+    if (!instruccion) { c.querySelector('#mErr').textContent = 'Escribe qué quieres cambiar.'; return; }
+    try {
+      const r = await conCarga('Aplicando los cambios…', () => api.materiales.mejorar({ materialId: m.id, instruccion, conApuntes: c.querySelector('#mjApuntes').checked }));
+      cerrarModal();
+      await cargarMateriales(); S.acceso = await api.acceso.estado(); pintarSaldo();
+      verMaterial(S.materiales.find((x) => x.id === m.id) || r.material);
+      $('ultimoCoste').hidden = false;
+      $('ultimoCoste').textContent = `✨ ${r.explicacion || 'Cambios aplicados'} · ${costeTxt(r.coste)}`;
+    } catch (e) { c.querySelector('#mErr').textContent = msgError(e); }
+  };
+}
+
+// ---------- Calidad de la IA (zona de padres) ----------
+const NOMBRE_ESFUERZO = { medium: 'Medio (más barato)', high: 'Alto (recomendado)', xhigh: 'Muy alto (más caro y lento)' };
+async function abrirCalidad() {
+  if (!(await pedirClavePadres())) return;
+  const esfuerzo = await api.ia.esfuerzo();
+  const consumo = (await api.ia.consumo()).slice().reverse();
+  const media = (filtro) => { const l = consumo.filter(filtro); return l.length ? l.reduce((a, x) => a + (x.coste || 0), 0) / l.length : null; };
+  const mNuevo = media((x) => x.accion === 'resumen' && x.esfuerzo && x.maxTokens >= 64000);
+  const c = modal(`<h2>🧠 Calidad de la IA</h2>
+    <label>Nivel de razonamiento<select id="qEsf">${Object.entries(NOMBRE_ESFUERZO).map(([k, v]) => `<option value="${k}" ${k === esfuerzo ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+    <p class="nota">Cuanto más alto, más piensa la IA antes de escribir (mejor calidad, más tokens y más tiempo).</p>
+    <div class="fila"><button class="btn sec" id="qModelo">✔ Comprobar el modelo con Anthropic</button><button class="btn sec" id="qComparar">🔬 Comparar antes / después</button></div>
+    <p id="qModeloRes" class="nota"></p>
+    <h2>📊 Consumo real</h2>
+    <p class="nota">${mNuevo != null ? `Coste medio real por resumen (versión nueva): <b>${costeTxt(mNuevo)}</b>. ` : ''}Datos que devuelve la API en cada llamada.</p>
+    <div class="tabla-scroll"><table class="tabla-consumo"><tr><th>Fecha</th><th>Qué</th><th>Modelo</th><th>Razon.</th><th>Entrada</th><th>Salida</th><th>Coste</th><th>Seg.</th></tr>
+    ${consumo.slice(0, 40).map((x) => `<tr><td>${new Date(x.fecha).toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' })}</td><td>${esc(x.accion)}</td><td>${esc(x.modelo || '')}</td><td>${esc(x.esfuerzo || '')}</td>
+      <td>${(x.tokens && x.tokens.entrada || 0).toLocaleString('es-ES')}</td><td>${(x.tokens && x.tokens.salida || 0).toLocaleString('es-ES')}</td><td>${costeTxt(x.coste || 0)}</td><td>${x.segundos || ''}</td></tr>`).join('') || '<tr><td colspan="8">Todavía no hay datos.</td></tr>'}</table></div>
+    <p class="error" id="mErr"></p>
+    <div class="acciones"><button class="btn sec" id="mNo">Cerrar</button><button class="btn" id="mSi">Guardar</button></div>`);
+  c.querySelector('#mNo').onclick = cerrarZonaPadres;
+  c.querySelector('#mSi').onclick = async () => { try { await api.ia.esfuerzo(c.querySelector('#qEsf').value); cerrarZonaPadres(); } catch (e) { c.querySelector('#mErr').textContent = msgError(e); } };
+  c.querySelector('#qModelo').onclick = async () => {
+    try { const m = await api.ia.comprobarModelo(); c.querySelector('#qModeloRes').innerHTML = `Anthropic confirma: <b>${esc(m.nombre)}</b> (identificador <code>${esc(m.id)}</code>, publicado el ${new Date(m.creado).toLocaleDateString('es-ES')}).`; } catch (e) { c.querySelector('#qModeloRes').textContent = msgError(e); }
+  };
+  c.querySelector('#qComparar').onclick = () => compararCalidad();
+}
+
+async function compararCalidad() {
+  const fuentes = S.fuentes.filter((f) => !f.apagada && f.tipo !== 'material');
+  if (!fuentes.length) { alertaSimple('Comparar antes / después', 'Primero marca en el paso 1 los apuntes con los que quieres comparar (los mismos que usarías para un resumen).'); return; }
+  const pr = prefsExamen();
+  try {
+    const r = await conCarga('Haciendo el resumen con la versión anterior y con la nueva… (puede tardar unos minutos)', () => api.ia.comparar({ perfilId: S.perfil.id, fuentes, opciones: { materia: $('materia').value, indicaciones: $('indicaciones').value, infantil: pr.infantil } }));
+    await cargarMateriales(); S.acceso = await api.acceso.estado(); pintarSaldo();
+    const fila = (n, f) => `<tr><th>${n}</th><td>${f(r.antes)}</td><td>${f(r.despues)}</td></tr>`;
+    const ok = (x, f) => (x.ok ? f(x) : `<span class="error">${esc(x.error)}</span>`);
+    const c = modal(`<h2>🔬 Comparativa con los mismos apuntes</h2>
+      <p class="nota">Apuntes: ${r.fuentes.map(esc).join(', ')}. Se han buscado ${r.conceptos} conceptos de los apuntes (apartados, definiciones, términos y partes destacadas) en cada resumen.</p>
+      <table class="tabla-consumo"><tr><th></th><th>Antes (v0.7)</th><th>Ahora (v0.8)</th></tr>
+      ${fila('Modelo', (x) => ok(x, (y) => esc(y.medicion.modelo)))}
+      ${fila('Razonamiento', (x) => ok(x, (y) => esc(y.medicion.esfuerzo)))}
+      ${fila('Conceptos cubiertos', (x) => ok(x, (y) => `<b>${y.cobertura.cubiertos} de ${y.cobertura.total} (${y.cobertura.porcentaje} %)</b>`))}
+      ${fila('Palabras', (x) => ok(x, (y) => y.palabras.toLocaleString('es-ES')))}
+      ${fila('Tokens entrada / salida', (x) => ok(x, (y) => `${y.tokens.entrada.toLocaleString('es-ES')} / ${y.tokens.salida.toLocaleString('es-ES')}`))}
+      ${fila('Coste real', (x) => ok(x, (y) => costeTxt(y.coste)))}
+      ${fila('Tiempo', (x) => ok(x, (y) => `${y.medicion.segundos} s`))}
+      ${fila('Conceptos que faltan', (x) => ok(x, (y) => (y.cobertura.faltan.length ? y.cobertura.faltan.slice(0, 25).map((f) => esc(f.texto)).join(', ') : '—')))}
+      </table>
+      <p class="nota">Los dos resúmenes se han guardado en «Mis materiales» para que los compares tú mismo. Esta comparación también queda guardada en el ordenador.</p>
+      <div class="acciones"><button class="btn" id="mNo">Cerrar</button></div>`);
+    c.querySelector('#mNo').onclick = cerrarZonaPadres;
+  } catch (e) { alertaSimple('No se pudo comparar', msgError(e)); }
+}
+
 // ======================= PRINCIPAL =======================
 async function entrarPerfil(p) {
   S.perfil = p; S.fuentes = []; S.material = null;
@@ -539,6 +628,8 @@ function verMaterial(m) {
   $('contenido').innerHTML = Render.materialHTML(m, { alumno: S.perfil.nombre, importante: true });
   $('contenido').scrollTop = 0;
   const hayPreg = (m.datos.preguntas || []).length > 0;
+  const muestra = S.acceso && S.acceso.muestra && !S.acceso.desbloqueado;
+  $('btnMejorar').hidden = muestra || !(m.tipo === 'resumen' || m.tipo === 'esquema') || m.motor === 'local';
   $('btnExamenOnline').hidden = !hayPreg;
   $('expSol').parentElement.hidden = !hayPreg;
 }
@@ -549,6 +640,7 @@ async function exportar(formato) {
   } catch (e) { alertaSimple('No se pudo exportar', msgError(e)); }
 }
 $('btnPDF').onclick = () => exportar('pdf');
+$('btnMejorar').onclick = () => abrirMejorar();
 $('btnBajar').onclick = () => abrirEnviar('bajar');
 $('btnEnviar').onclick = () => abrirEnviar('correo');
 $('relojDescanso').onclick = () => abrirDescansos();
@@ -585,7 +677,8 @@ function alertaSimple(titulo, texto) {
 const PREF_DEF = { numPreguntas: 10, dificultad: 'normal', tiposPregunta: 'mezcla' };
 function prefsExamen() {
   const peque = S.perfil && S.perfil.tema === 'infantil';
-  const def = { ...PREF_DEF, motor: S.acceso && S.acceso.hayApiKey ? 'ia' : 'local', infantil: peque, juegos: peque };
+  // «Explicación fácil para niños» ya no viene marcada: es una opción.
+  const def = { ...PREF_DEF, motor: S.acceso && S.acceso.hayApiKey ? 'ia' : 'local', infantil: false, juegos: peque };
   try { return { ...def, ...JSON.parse(localStorage.getItem('examen:' + S.perfil.id) || '{}') }; } catch (_) { return def; }
 }
 const NOTA_MOTOR = {
