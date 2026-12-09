@@ -43,7 +43,8 @@ function regQuery(clave, valor) {
     execFile('reg', args, { windowsHide: true, timeout: 5000 }, (err, out) => {
       if (err) return resolve(null);
       const m = String(out).match(/REG_\w+\s+(.+)\s*$/m);
-      resolve(m ? m[1].trim() : null);
+      const v = m ? m[1].trim() : '';
+      resolve(!v || v.startsWith('(') ? null : v); // «(value not set)» / «(valor no establecido)»
     });
   });
 }
