@@ -12,6 +12,8 @@ const conJuegos = (datos, opciones) => ({ ...datos, preguntas: prepararJuegos(da
 const leer = require('./src/leer');
 const { exportarPDF, exportarDOCX } = require('./src/export');
 const D = require('./src/destacados');
+const Correo = require('./src/correo');
+const { recortarMuestra } = require('./src/muestra');
 
 const NOMBRE_APP = 'EstudIA · Sello Sergio Moral';
 const LIMITE_MUESTRA = 2; // generaciones al día en modo muestra
@@ -221,6 +223,7 @@ ipcMain.handle('acceso:crearClave', (_e, clave) => {
   if (store.hasClave() && !estado.desbloqueado) throw new Error('Ya hay una clave. Entra con ella para cambiarla.');
   store.setClave(clave);
   estado = { desbloqueado: true, muestra: false };
+  abrirZonaPadres(); // primera configuración
   return estado;
 });
 ipcMain.handle('acceso:entrar', (_e, clave) => {
@@ -229,7 +232,23 @@ ipcMain.handle('acceso:entrar', (_e, clave) => {
   return estado;
 });
 ipcMain.handle('acceso:muestra', () => { estado = { desbloqueado: false, muestra: true }; return estado; });
-ipcMain.handle('acceso:salir', () => { estado = { desbloqueado: false, muestra: false }; return estado; });
+ipcMain.handle('acceso:salir', () => { estado = { desbloqueado: false, muestra: false }; padresHasta = 0; return estado; });
+// Zona de padres: aunque el programa esté abierto, para cambiar ajustes, alumnos,
+// descansos o el correo hay que volver a escribir la clave (vale 10 minutos o
+// hasta cerrar la ventana de ajustes).
+let padresHasta = 0;
+function abrirZonaPadres() { padresHasta = Date.now() + 10 * 60 * 1000; }
+ipcMain.handle('acceso:padres', (_e, clave) => {
+  if (!store.checkClave(clave)) throw new Error('Clave incorrecta.');
+  estado = { desbloqueado: true, muestra: false };
+  abrirZonaPadres();
+  return true;
+});
+ipcMain.handle('acceso:cerrarPadres', () => { padresHasta = 0; return true; });
+function exigePadres() {
+  exigeCompleto();
+  if (Date.now() > padresHasta) throw new Error('Para cambiar esto hace falta la clave de padres.');
+}
 ipcMain.handle('acceso:verificar', (_e, clave) => store.checkClave(clave));
 
 function exigeCompleto() {
@@ -240,10 +259,10 @@ function exigeEntrada() {
 }
 
 // ---------- Ajustes ----------
-ipcMain.handle('ajustes:get', () => { exigeCompleto(); return { apiKey: store.data.apiKey ? '••••' + store.data.apiKey.slice(-4) : '' }; });
-ipcMain.handle('ajustes:fijarSaldo', (_e, restante, aviso) => { exigeCompleto(); return store.fijarSaldo(restante, aviso); });
-ipcMain.handle('ajustes:sumarRecarga', (_e, d) => { exigeCompleto(); return store.sumarRecarga(d); });
-ipcMain.handle('ajustes:setApiKey', (_e, key) => { exigeCompleto(); store.data.apiKey = String(key || '').trim(); store.save(); return true; });
+ipcMain.handle('ajustes:get', () => { exigePadres(); return { apiKey: store.data.apiKey ? '••••' + store.data.apiKey.slice(-4) : '' }; });
+ipcMain.handle('ajustes:fijarSaldo', (_e, restante, aviso) => { exigePadres(); return store.fijarSaldo(restante, aviso); });
+ipcMain.handle('ajustes:sumarRecarga', (_e, d) => { exigePadres(); return store.sumarRecarga(d); });
+ipcMain.handle('ajustes:setApiKey', (_e, key) => { exigePadres(); store.data.apiKey = String(key || '').trim(); store.save(); return true; });
 ipcMain.handle('ajustes:cambiarClave', (_e, actual, nueva) => {
   exigeCompleto();
   if (!store.checkClave(actual)) throw new Error('La clave actual no es correcta.');
@@ -253,11 +272,13 @@ ipcMain.handle('ajustes:cambiarClave', (_e, actual, nueva) => {
 
 // ---------- Perfiles ----------
 ipcMain.handle('perfiles:list', () => { exigeEntrada(); return store.listPerfiles(); });
-ipcMain.handle('perfiles:guardar', (_e, p) => { exigeCompleto(); return store.upsertPerfil(p); });
-ipcMain.handle('perfiles:borrar', (_e, id) => { exigeCompleto(); store.deletePerfil(id); return true; });
+ipcMain.handle('perfiles:guardar', (_e, p) => { exigePadres(); return store.upsertPerfil(p); });
+ipcMain.handle('perfiles:borrar', (_e, id) => { exigePadres(); store.deletePerfil(id); return true; });
+ipcMain.handle('descansos:guardar', (_e, perfilId, d) => { exigePadres(); return store.setDescanso(perfilId, d); });
 
 // ---------- Materiales ----------
-ipcMain.handle('materiales:list', (_e, perfilId) => { exigeEntrada(); return store.listMateriales(perfilId); });
+// En el modo muestra solo se ven los materiales hechos en modo muestra.
+ipcMain.handle('materiales:list', (_e, perfilId) => { exigeEntrada(); return store.listMateriales(perfilId).filter((m) => !estado.muestra || m.muestra); });
 ipcMain.handle('materiales:borrar', (_e, id) => {
   exigeEntrada();
   borrarMateriales([id]);
@@ -344,9 +365,11 @@ async function generarYGuardar({ perfil, tipo, bloques, opciones, extra }) {
     throw e;
   }
   const { coste, tokens } = r;
-  const datos = conJuegos(r.datos, opciones);
+  let datos = conJuegos(r.datos, opciones);
+  if (estado.muestra) datos = recortarMuestra(datos);
   store.anotarGasto(coste);
   return store.addMaterial({
+    muestra: estado.muestra || undefined,
     perfilId: perfil.id, tipo, datos, coste, tokens, materia: opciones.materia || datos.materia || '',
     config: { numPreguntas: opciones.numPreguntas || null, dificultad: opciones.dificultad || null, tiposPregunta: opciones.tiposPregunta || null },
     ...extra,
@@ -391,8 +414,9 @@ function textoDeMaterial(d) {
 
 async function generarSinIA({ perfil, tipo, reales, opciones, extra, textosExtra = [] }) {
   const textos = [...await textosDe(reales), ...textosExtra];
-  const datos = conJuegos(limpiar(generarLocal({ textos, tipo, perfil, opciones })), opciones);
-  return store.addMaterial({
+  let datos = conJuegos(limpiar(generarLocal({ textos, tipo, perfil, opciones })), opciones);
+  if (estado.muestra) datos = recortarMuestra(datos);
+  return store.addMaterial({ muestra: estado.muestra || undefined,
     perfilId: perfil.id, tipo, datos, coste: 0, motor: 'local', materia: opciones.materia || '',
     config: { numPreguntas: opciones.numPreguntas || null, dificultad: opciones.dificultad || null, tiposPregunta: opciones.tiposPregunta || null, infantil: !!opciones.infantil, juegos: !!opciones.juegos },
     ...extra,
@@ -465,8 +489,104 @@ ipcMain.handle('examenOnline', async (_e, { materialId, numPreguntas, dificultad
   return mat;
 });
 
+// ---------- Descargar varios y enviar por correo ----------
+function nombreArchivo(mat, formato, color) {
+  return `${(mat.datos.titulo || 'material').replace(/[\\/:*?"<>|]/g, '').slice(0, 60)} - ${mat.tipo}${color ? '' : ' (BN)'}.${formato === 'docx' ? 'docx' : 'pdf'}`;
+}
+async function crearArchivos({ materialIds, formato, color, conSoluciones }, dir) {
+  const mats = (materialIds || []).map((id) => store.getMaterial(id)).filter(Boolean);
+  if (!mats.length) throw new Error('Elige al menos un material.');
+  fs.mkdirSync(dir, { recursive: true });
+  const usados = new Set(); const out = [];
+  for (const mat of mats) {
+    const perfil = store.listPerfiles().find((p) => p.id === mat.perfilId);
+    let nombre = nombreArchivo(mat, formato, color);
+    for (let i = 2; usados.has(nombre.toLowerCase()); i++) nombre = nombre.replace(/( \(\d+\))?(\.\w+)$/, ` (${i})$2`);
+    usados.add(nombre.toLowerCase());
+    const ruta = path.join(dir, nombre);
+    const op = { color, conSoluciones, alumno: perfil && perfil.nombre };
+    if (formato === 'docx') await exportarDOCX(mat, op, ruta); else await exportarPDF(BrowserWindow, mat, op, ruta);
+    out.push({ ruta, nombre });
+  }
+  return out;
+}
+
+ipcMain.handle('archivos:descargar', async (_e, pedido) => {
+  exigeCompleto();
+  const r = await dialog.showOpenDialog(ventana, {
+    title: 'Carpeta donde guardar los documentos', defaultPath: app.getPath('downloads'), properties: ['openDirectory', 'createDirectory'],
+  });
+  if (r.canceled || !r.filePaths[0]) return null;
+  const archivos = await crearArchivos(pedido, r.filePaths[0]);
+  shell.showItemInFolder(archivos[0].ruta);
+  return archivos.map((a) => a.ruta);
+});
+
+function cifrar(t) {
+  const { safeStorage } = require('electron');
+  if (!t) return '';
+  return safeStorage.isEncryptionAvailable() ? 'ss:' + safeStorage.encryptString(t).toString('base64') : 'b64:' + Buffer.from(t).toString('base64');
+}
+function descifrar(t) {
+  const { safeStorage } = require('electron');
+  if (!t) return '';
+  try {
+    if (t.startsWith('ss:')) return safeStorage.decryptString(Buffer.from(t.slice(3), 'base64'));
+    if (t.startsWith('b64:')) return Buffer.from(t.slice(4), 'base64').toString();
+  } catch (_) {}
+  return '';
+}
+function correoPublico() {
+  const c = store.getCorreo();
+  return { modo: c.modo, nombre: c.nombre, email: c.email, smtp: c.smtp, hayClave: !!c.claveCifrada, contactos: c.contactos };
+}
+ipcMain.handle('correo:get', async () => { exigeCompleto(); return { ...correoPublico(), gestor: await Correo.detectarGestor().catch(() => ({ nombre: '?', mapi: false })) }; });
+ipcMain.handle('correo:servidor', (_e, email) => Correo.servidorPara(email));
+ipcMain.handle('correo:guardar', (_e, c) => {
+  exigePadres();
+  const cambios = { modo: ['auto', 'programa', 'directo'].includes(c.modo) ? c.modo : 'auto', nombre: String(c.nombre || '').slice(0, 80), email: String(c.email || '').trim() };
+  if (cambios.email) Correo.separarCorreos(cambios.email);
+  if (c.smtp && c.smtp.host) cambios.smtp = { host: String(c.smtp.host).trim(), port: Number(c.smtp.port) || 465, secure: Number(c.smtp.port) === 465, usuario: String(c.smtp.usuario || '').trim() };
+  else cambios.smtp = null;
+  if (c.clave) cambios.claveCifrada = cifrar(String(c.clave));
+  if (c.borrarClave) cambios.claveCifrada = '';
+  if (Array.isArray(c.contactos)) cambios.contactos = c.contactos;
+  store.setCorreo(cambios);
+  return correoPublico();
+});
+
+ipcMain.handle('correo:enviar', async (_e, pedido) => {
+  exigeCompleto();
+  const para = Correo.separarCorreos(pedido.para);
+  if (!para.length) throw new Error('Escribe al menos un destinatario.');
+  const c = store.getCorreo();
+  let modo = c.modo;
+  if (modo === 'auto') modo = (await Correo.detectarGestor()).recomendado === 'programa' || !c.claveCifrada ? 'programa' : 'directo';
+  const dir = fs.mkdtempSync(path.join(app.getPath('temp'), 'estudia-correo-'));
+  const adjuntos = await crearArchivos(pedido, dir);
+  const asunto = String(pedido.asunto || 'Material de estudio').slice(0, 200);
+  const cuerpo = `${String(pedido.mensaje || '').trim()}\n\n—\nEnviado con ${require('./renderer/render').SELLO}`.trim();
+  store.addContactos(para);
+  if (modo === 'directo') {
+    await Correo.enviarDirecto({ cuenta: c, clave: descifrar(c.claveCifrada), para, asunto, cuerpo, adjuntos });
+    fs.rmSync(dir, { recursive: true, force: true });
+    return { ok: true, modo, enviados: adjuntos.length };
+  }
+  try {
+    const r = await Correo.enviarConPrograma({ para, asunto, cuerpo, adjuntos });
+    // El programa de correo puede seguir leyendo los adjuntos un rato: se borran luego.
+    setTimeout(() => fs.rmSync(dir, { recursive: true, force: true }), 30 * 60 * 1000);
+    return { ...r, modo };
+  } catch (e) {
+    // Plan B: mensaje nuevo (sin adjuntos) y carpeta con los archivos para arrastrarlos.
+    await shell.openExternal(Correo.mailto({ para, asunto, cuerpo }));
+    shell.showItemInFolder(adjuntos[0].ruta);
+    return { ok: true, modo: 'manual', carpeta: dir, aviso: e.message };
+  }
+});
+
 ipcMain.handle('exportar', async (_e, { materialId, formato, color, conSoluciones }) => {
-  exigeEntrada();
+  exigeCompleto(); // el modo muestra no deja sacar documentos
   const mat = store.getMaterial(materialId);
   if (!mat) throw new Error('No encuentro ese material.');
   const perfil = store.listPerfiles().find((p) => p.id === mat.perfilId);

@@ -19,6 +19,8 @@ let ultimaPeticion = null;
 const mockListo = require('./mock-api')((b) => { ultimaPeticion = b; }).then((srv) => { process.env.ESTUDIA_API_URL = `http://127.0.0.1:${srv.address().port}`; });
 // El diálogo de Windows para elegir archivos no se puede pulsar en las pruebas.
 require('electron').dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [global.__archivoPrueba] });
+const { shell } = require('electron');
+shell.openExternal = async (u) => { global.__abierto = u; }; shell.showItemInFolder = (r) => { global.__carpeta = r; };
 require('../main.js');
 app.on('web-contents-created', (_e, wc) => wc.on('console-message', (ev) => console.log('RENDERER:', ev.message || ev)));
 const out = process.env.OUT || os.tmpdir();
@@ -42,8 +44,29 @@ app.whenReady().then(async () => {
     await js(`document.querySelector('.perfil[data-id]').click()`); await wait(800);
     await js(`document.querySelector('#listaMateriales li[data-id]').click()`); await wait(500);
     await shot('3-principal');
-    await js(`document.querySelector('#principal [data-ajustes]').click()`); await wait(600);
+    // Zona de padres: aunque el programa ya esté abierto, Ajustes pide la clave otra vez
+    await js(`document.querySelector('#principal [data-ajustes]').click()`); await wait(400);
+    console.log('AJUSTES PIDE CLAVE:', await js(`!!document.getElementById('mClave')`));
+    await js(`document.getElementById('mClave').value='1234'; document.getElementById('mSi').click()`); await wait(600);
     await shot('3b-ajustes');
+    // Descansos: quitar los de Lucía
+    await js(`document.getElementById('mDescansos').click()`); await wait(400);
+    await js(`document.querySelector('.dAct').click()`);
+    await shot('3e-descansos');
+    await js(`document.getElementById('mSi').click()`); await wait(400);
+    console.log('DESCANSOS:', await js(`JSON.stringify(S.perfil.descanso) + ' | reloj: «' + document.getElementById('relojDescanso').textContent + '»'`));
+    console.log('SIN CLAVE NO SE CAMBIA:', await js(`api.descansos.guardar(S.perfil.id, { activo: true }).then(() => 'CAMBIADO', (e) => 'bloqueado')`));
+    await js(`document.getElementById('relojDescanso').click()`); await wait(300);
+    console.log('RELOJ PIDE CLAVE:', await js(`!!document.getElementById('mClave')`));
+    await js(`document.getElementById('mClave').value='1234'; document.getElementById('mSi').click()`); await wait(500);
+    await js(`document.querySelector('.dAct').click(); document.querySelector('.dEst').value='30'; document.getElementById('mSi').click()`); await wait(400);
+    console.log('DESCANSOS 2:', await js(`JSON.stringify(S.perfil.descanso)`));
+    // Correo: configurar remitente
+    await js(`document.querySelector('#principal [data-ajustes]').click()`); await wait(300);
+    await js(`document.getElementById('mClave').value='1234'; document.getElementById('mSi').click()`); await wait(500);
+    await js(`document.getElementById('mCorreo').click()`); await wait(600);
+    await js(`document.getElementById('cModo').value='programa'; document.getElementById('cModo').onchange(); document.getElementById('cNombre').value='Familia'; document.getElementById('cEmail').value='familia@gmail.com'; document.getElementById('cEmail').oninput();`); await wait(300);
+    await shot('3f-correo');
     await js(`document.getElementById('mSi').click()`); await wait(400);
     // Mis apuntes: listar, reutilizar y generar un resumen con ellos
     await js(`document.getElementById('btnApuntes').click()`); await wait(500);
@@ -127,6 +150,18 @@ app.whenReady().then(async () => {
     await shot('10-quitar-material');
     await js(`document.getElementById('mSi').click()`); await wait(500);
     console.log('QUITAR 1 MATERIAL:', antes, '->', await js(`S.materiales.length`));
+    // Descargar y enviar por correo varios documentos
+    global.__archivoPrueba = path.join(out, 'descargas'); fs.mkdirSync(global.__archivoPrueba, { recursive: true });
+    await js(`document.getElementById('btnEnviar').click()`); await wait(400);
+    await js(`document.querySelectorAll('.lista-enviar input').forEach((i, k) => { if (k < 2) i.checked = true; i.onchange && i.onchange(); }); document.getElementById('ePara').value = 'profe@cole.es, abuela@gmail.com';`); await wait(200);
+    await shot('11-enviar');
+    await js(`document.getElementById('eBajar').click()`); await wait(4000);
+    console.log('DESCARGADOS:', fs.readdirSync(global.__archivoPrueba).join(' | '));
+    await js(`document.querySelector('.modal .btn, #modalCaja .btn') && document.querySelector('#modalCaja .btn').click()`); await wait(200);
+    await js(`document.getElementById('btnEnviar').click()`); await wait(400);
+    await js(`document.querySelectorAll('.lista-enviar input')[0].checked = true; document.getElementById('ePara').value = 'profe@cole.es'; document.getElementById('eEnviar').click()`); await wait(5000);
+    console.log('ENVIAR (sin programa de correo en Linux → plan B):', await js(`document.getElementById('modalCaja').innerText.replace(/\\s+/g, ' ').slice(0, 90)`), '| mailto:', String(global.__abierto).slice(0, 60), '| contactos:', (await js(`api.correo.get()`)).contactos.join(','));
+    await js(`document.querySelector('#modalCaja .btn').click()`); await wait(200);
     await js(`document.querySelector('#motor [data-motor=ia]').click(); document.querySelector('#listaMateriales li[data-id]:last-child').click()`); await wait(300);
     // Examen online nuevo con la IA simulada: 15 preguntas, difícil
     await js(`document.getElementById('btnExamenOnline').click()`); await wait(400);
@@ -162,6 +197,18 @@ app.whenReady().then(async () => {
     await js(`document.getElementById('btnVaciarMat').click()`); await wait(300);
     await js(`document.getElementById('mSi').click()`); await wait(500);
     console.log('VACIAR LISTA:', await js(`S.materiales.length`), '| apuntes conservados:', (await js(`api.apuntes.list(S.perfil.id)`)).lista.length);
+    // Modo muestra: más limitado
+    await js(`document.querySelector('#principal [data-salir]').click()`); await wait(600);
+    await js(`document.getElementById('btnMuestra').click()`); await wait(800);
+    await js(`document.querySelector('.perfil[data-id]').click()`); await wait(800);
+    await js(`S.fuentes = [{ tipo: 'archivo', ruta: ${JSON.stringify(path.join(__dirname, 'texto-ejemplo.txt'))}, nombre: 'energia.txt' }]; pintarFuentes(); document.querySelector('#motor [data-motor=local]').click();`);
+    await js(`document.querySelector('.tipo[data-tipo=resumen]').click()`); await wait(1500);
+    console.log('MUESTRA:', await js(`[(document.getElementById('genError').innerText || 'OK'), 'secciones ' + document.querySelectorAll('#contenido .seccion').length, 'marca ' + !!document.querySelector('#contenido .marca-agua'),
+      'PDF visible ' + !document.getElementById('btnPDF').hidden, 'enviar visible ' + !document.getElementById('btnEnviar').hidden, 'ejercicios online ' + !document.getElementById('btnExamenOnline').disabled,
+      'materiales ' + S.materiales.length].join(' | ')`));
+    console.log('MUESTRA EXPORTAR:', await js(`api.exportar({ materialId: S.material.id, formato: 'pdf' }).then(() => 'EXPORTADO', (e) => 'bloqueado')`));
+    console.log('MUESTRA EJERCICIOS:', await js(`(document.querySelector('.tipo[data-tipo=ejercicios]').disabled ? 'botón desactivado' : 'ACTIVO')`));
+    await shot('12-muestra');
     await js(`api.abrirAulaVirtual()`); await wait(3000);
     const nav = BrowserWindow.getAllWindows().find((w) => w !== win && w.isVisible());
     console.log('NAVEGADOR:', nav ? nav.getTitle() : 'NO');

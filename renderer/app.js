@@ -52,7 +52,7 @@ async function iniciar() {
 $('btnCrearClave').onclick = async () => {
   const a = $('claveNueva1').value; const b = $('claveNueva2').value;
   if (a !== b) { $('accesoError').textContent = 'Las dos claves no coinciden.'; return; }
-  try { await api.acceso.crearClave(a); await tras_entrar(); } catch (e) { $('accesoError').textContent = msgError(e); }
+  try { await api.acceso.crearClave(a); S.padresHasta = Date.now() + 9 * 60 * 1000; await tras_entrar(); } catch (e) { $('accesoError').textContent = msgError(e); }
 };
 $('btnEntrar').onclick = async () => {
   try { await api.acceso.entrar($('claveEntrar').value); $('claveEntrar').value = ''; await tras_entrar(); } catch (e) { $('accesoError').textContent = msgError(e); }
@@ -72,17 +72,26 @@ document.querySelectorAll('[data-ajustes]').forEach((b) => { b.onclick = () => a
 // ======================= MODAL =======================
 function modal(html) { $('modalCaja').innerHTML = html; $('modal').hidden = false; return $('modalCaja'); }
 function cerrarModal() { $('modal').hidden = true; $('modalCaja').innerHTML = ''; }
+// Al salir de una ventana de padres se cierra la zona de padres.
+function cerrarZonaPadres() { cerrarModal(); S.padresHasta = 0; api.acceso.cerrarPadres(); }
 
+// Zona de padres: SIEMPRE se pide la clave (aunque el programa ya esté abierto),
+// para que el alumno no pueda cambiar ajustes, descansos, alumnos ni el correo.
 async function pedirClavePadres() {
-  if (S.acceso.desbloqueado) return true;
+  if (S.padresHasta && Date.now() < S.padresHasta) return true;
   return new Promise((resolve) => {
     const c = modal(`<h2>Zona de padres</h2><p>Escribe la clave del programa.</p>
       <input type="password" id="mClave"><p class="error" id="mErr"></p>
       <div class="acciones"><button class="btn sec" id="mNo">Cancelar</button><button class="btn" id="mSi">Entrar</button></div>`);
     c.querySelector('#mClave').focus();
+    c.querySelector('#mClave').onkeydown = (e) => { if (e.key === 'Enter') c.querySelector('#mSi').click(); };
     c.querySelector('#mNo').onclick = () => { cerrarModal(); resolve(false); };
     c.querySelector('#mSi').onclick = async () => {
-      try { await api.acceso.entrar(c.querySelector('#mClave').value); S.acceso = await api.acceso.estado(); actualizarModo(); cerrarModal(); resolve(true); } catch (e) { c.querySelector('#mErr').textContent = msgError(e); }
+      try {
+        await api.acceso.padres(c.querySelector('#mClave').value);
+        S.padresHasta = Date.now() + 9 * 60 * 1000;
+        S.acceso = await api.acceso.estado(); actualizarModo(); cerrarModal(); resolve(true);
+      } catch (e) { c.querySelector('#mErr').textContent = msgError(e); }
     };
   });
 }
@@ -105,13 +114,17 @@ async function abrirAjustes(primeraVez) {
     <div class="fila"><label style="flex:1">Saldo que hay ahora ($)<input id="mSaldo" type="text" inputmode="decimal" placeholder="${sa.recargado > 0 ? 'Solo si quieres corregirlo' : 'Ej.: 5'}"></label>
       <label style="flex:1">He recargado ($)<input id="mRecarga" type="text" inputmode="decimal" placeholder="Ej.: 10"></label>
       <label style="flex:1">Avisar si quedan menos de ($)<input id="mAviso" type="text" inputmode="decimal" value="${String(sa.aviso).replace('.', ',')}"></label></div>
+    <hr><h2>⏰ Descansos y ✉ correo</h2>
+    <div class="fila"><button class="btn sec" id="mDescansos">⏰ Configurar descansos</button><button class="btn sec" id="mCorreo">✉ Configurar correo</button></div>
     <hr><h2>Cambiar la clave del programa</h2>
     <input type="password" id="mAct" placeholder="Clave actual">
     <input type="password" id="mNue" placeholder="Clave nueva">
     <p class="error" id="mErr"></p>
     <div class="acciones"><button class="btn sec" id="mNo">Cerrar</button><button class="btn" id="mSi">Guardar</button></div>
     <p class="nota" style="text-align:center">EstudIA · Sello Sergio Moral</p>`);
-  c.querySelector('#mNo').onclick = cerrarModal;
+  c.querySelector('#mNo').onclick = cerrarZonaPadres;
+  c.querySelector('#mDescansos').onclick = () => abrirDescansos();
+  c.querySelector('#mCorreo').onclick = () => abrirCorreo();
   c.querySelector('#mSi').onclick = async () => {
     try {
       const k = c.querySelector('#mApi').value.trim();
@@ -125,7 +138,7 @@ async function abrirAjustes(primeraVez) {
       if (act || nue) await api.ajustes.cambiarClave(act, nue);
       S.acceso = await api.acceso.estado();
       pintarSaldo();
-      cerrarModal();
+      cerrarZonaPadres();
     } catch (e) { c.querySelector('#mErr').textContent = msgError(e); }
   };
 }
@@ -181,8 +194,8 @@ async function editarPerfil(p) {
   };
   (pr.premios.length ? pr.premios : [{ minimo: 9, premio: '' }]).forEach(filaPremio);
   c.querySelector('#pMasPremio').onclick = () => filaPremio({ minimo: 7, premio: '' });
-  c.querySelector('#mNo').onclick = cerrarModal;
-  if (p) c.querySelector('#pBorrar').onclick = async () => { await api.perfiles.borrar(p.id); cerrarModal(); pantallaPerfiles(); };
+  c.querySelector('#mNo').onclick = cerrarZonaPadres;
+  if (p) c.querySelector('#pBorrar').onclick = async () => { await api.perfiles.borrar(p.id); cerrarZonaPadres(); pantallaPerfiles(); };
   c.querySelector('#mSi').onclick = async () => {
     const nombre = c.querySelector('#pNom').value.trim();
     if (!nombre) { c.querySelector('#mErr').textContent = 'Pon un nombre.'; return; }
@@ -195,7 +208,148 @@ async function editarPerfil(p) {
       descanso: { activo: c.querySelector('#pDesc').checked, estudioMin: c.querySelector('#pEst').value, descansoMin: c.querySelector('#pDes').value },
     };
     if (!c.querySelector('#pCurso').value.trim() && p && p.edad !== edad) datos.curso = '';
-    try { await api.perfiles.guardar(datos); cerrarModal(); pantallaPerfiles(); } catch (e) { c.querySelector('#mErr').textContent = msgError(e); }
+    try { await api.perfiles.guardar(datos); cerrarZonaPadres(); pantallaPerfiles(); } catch (e) { c.querySelector('#mErr').textContent = msgError(e); }
+  };
+}
+
+// ---------- Descansos (zona de padres) ----------
+async function abrirDescansos() {
+  if (!(await pedirClavePadres())) return;
+  const perfiles = await api.perfiles.list();
+  const c = modal(`<h2>⏰ Descansos</h2>
+    <p class="nota">Cada cuánto tiempo de estudio se para la app para descansar, y cuánto dura el descanso. Si quitas la casilla, ese alumno no tendrá descansos. Solo se puede cambiar con la clave de padres.</p>
+    <table class="tabla-descansos"><tr><th>Alumno</th><th>Descansos</th><th>Estudiar (min)</th><th>Descansar (min)</th></tr>
+    ${perfiles.map((p) => `<tr data-id="${p.id}"><td>${esc(p.avatar || '')} ${esc(p.nombre)}</td>
+      <td><label><input type="checkbox" class="dAct" ${p.descanso.activo ? 'checked' : ''}> Activados</label></td>
+      <td><input type="number" class="dEst" min="5" max="180" value="${p.descanso.estudioMin}"></td>
+      <td><input type="number" class="dDes" min="1" max="60" value="${p.descanso.descansoMin}"></td></tr>`).join('')}</table>
+    ${perfiles.length ? '' : '<p>Todavía no hay alumnos.</p>'}
+    <p class="error" id="mErr"></p>
+    <div class="acciones"><button class="btn sec" id="mNo">Cerrar</button><button class="btn" id="mSi">Guardar</button></div>`);
+  const pintar = (tr) => { const on = tr.querySelector('.dAct').checked; tr.querySelectorAll('input[type=number]').forEach((i) => { i.disabled = !on; }); };
+  c.querySelectorAll('tr[data-id]').forEach((tr) => { pintar(tr); tr.querySelector('.dAct').onchange = () => pintar(tr); });
+  c.querySelector('#mNo').onclick = cerrarZonaPadres;
+  c.querySelector('#mSi').onclick = async () => {
+    try {
+      for (const tr of c.querySelectorAll('tr[data-id]')) {
+        const d = await api.descansos.guardar(tr.dataset.id, { activo: tr.querySelector('.dAct').checked, estudioMin: tr.querySelector('.dEst').value, descansoMin: tr.querySelector('.dDes').value });
+        if (S.perfil && S.perfil.id === tr.dataset.id) { S.perfil.descanso = d; if (!$('principal').hidden) iniciarDescanso(); }
+      }
+      cerrarZonaPadres();
+    } catch (e) { c.querySelector('#mErr').textContent = msgError(e); }
+  };
+}
+
+// ---------- Correo (zona de padres) ----------
+const AYUDA_MODO = {
+  auto: 'La app elige: el programa de correo del ordenador si es compatible; si no, el envío directo.',
+  programa: 'Se abre tu programa de correo (Outlook de Office, Thunderbird…) con el mensaje escrito y los archivos adjuntos; solo tienes que pulsar Enviar.',
+  directo: 'La app envía el correo directamente con tu cuenta. Hace falta la contraseña del correo (en Gmail, una «contraseña de aplicación»).',
+};
+async function abrirCorreo() {
+  if (!(await pedirClavePadres())) return;
+  const cf = await api.correo.get();
+  const g = cf.gestor || {};
+  const c = modal(`<h2>✉ Correo</h2>
+    <div class="caja-saldo">Programa de correo de este ordenador: <b>${esc(g.nombre || 'desconocido')}</b><br>
+      <small>${g.mapi ? 'Es compatible: la app puede abrirlo con los archivos ya adjuntos.' : 'No deja adjuntar archivos desde otras apps. Usa el envío directo, o la app abrirá un mensaje nuevo y la carpeta con los archivos para que los arrastres.'}</small></div>
+    <label>Cómo enviar<select id="cModo">
+      <option value="auto">Automático</option><option value="programa">Programa de correo del ordenador</option><option value="directo">Envío directo desde la app</option></select></label>
+    <p class="nota" id="cAyudaModo"></p>
+    <h2>Remitente</h2>
+    <div class="fila"><label style="flex:1">Nombre<input id="cNombre" value="${esc(cf.nombre || '')}" placeholder="Ej.: Familia Moral"></label>
+      <label style="flex:1">Correo<input id="cEmail" type="email" value="${esc(cf.email || '')}" placeholder="tucorreo@gmail.com"></label></div>
+    <div id="cDirecto">
+      <label>Contraseña del correo ${cf.hayClave ? '<small>(guardada; escribe otra solo para cambiarla)</small>' : ''}<input id="cClave" type="password" autocomplete="new-password"></label>
+      <p class="nota" id="cAyudaSrv"></p>
+      <details><summary>Servidor (avanzado)</summary>
+        <div class="fila"><label style="flex:2">Servidor SMTP<input id="cHost" value="${esc((cf.smtp && cf.smtp.host) || '')}" placeholder="Se rellena solo"></label>
+          <label style="flex:1">Puerto<input id="cPort" type="number" value="${esc((cf.smtp && cf.smtp.port) || '')}" placeholder="465"></label>
+          <label style="flex:2">Usuario<input id="cUsu" value="${esc((cf.smtp && cf.smtp.usuario) || '')}" placeholder="El mismo correo"></label></div>
+      </details>
+      ${cf.hayClave ? '<label><input type="checkbox" id="cBorrarClave"> Olvidar la contraseña guardada</label>' : ''}
+    </div>
+    <p class="nota">La contraseña se guarda cifrada en este ordenador y solo se cambia con la clave de padres.</p>
+    ${cf.contactos.length ? `<h2>Destinatarios guardados</h2><div class="chips">${cf.contactos.map((x) => `<span class="chip">${esc(x)} <button class="x" data-quitar="${esc(x)}">✖</button></span>`).join('')}</div>` : ''}
+    <p class="error" id="mErr"></p>
+    <div class="acciones"><button class="btn sec" id="mNo">Cerrar</button><button class="btn" id="mSi">Guardar</button></div>`);
+  let contactos = cf.contactos.slice();
+  c.querySelectorAll('[data-quitar]').forEach((b) => { b.onclick = () => { contactos = contactos.filter((x) => x !== b.dataset.quitar); b.parentElement.remove(); }; });
+  const modo = c.querySelector('#cModo'); modo.value = cf.modo || 'auto';
+  const pintar = async () => {
+    c.querySelector('#cAyudaModo').textContent = AYUDA_MODO[modo.value];
+    c.querySelector('#cDirecto').hidden = modo.value === 'programa';
+    const srv = await api.correo.servidor(c.querySelector('#cEmail').value.trim());
+    c.querySelector('#cAyudaSrv').textContent = srv ? `${srv.nombre}: servidor ${srv.host}. ${srv.ayuda || ''}` : '';
+    c.querySelector('#cHost').placeholder = srv ? srv.host : 'Se rellena solo';
+    c.querySelector('#cPort').placeholder = srv ? srv.port : '465';
+  };
+  modo.onchange = pintar; c.querySelector('#cEmail').oninput = pintar; pintar();
+  c.querySelector('#mNo').onclick = cerrarZonaPadres;
+  c.querySelector('#mSi').onclick = async () => {
+    try {
+      const host = c.querySelector('#cHost').value.trim();
+      await api.correo.guardar({
+        modo: modo.value, nombre: c.querySelector('#cNombre').value, email: c.querySelector('#cEmail').value,
+        clave: c.querySelector('#cClave').value, borrarClave: !!(c.querySelector('#cBorrarClave') || {}).checked, contactos,
+        smtp: host ? { host, port: c.querySelector('#cPort').value || 465, usuario: c.querySelector('#cUsu').value } : null,
+      });
+      cerrarZonaPadres();
+    } catch (e) { c.querySelector('#mErr').textContent = msgError(e); }
+  };
+}
+
+// ---------- Descargar y enviar por correo ----------
+async function abrirEnviar(modoInicial) {
+  const cf = await api.correo.get();
+  const mats = S.materiales || [];
+  const c = modal(`<h2>📥 Descargar o ✉ enviar por correo</h2>
+    <p class="nota">Marca los documentos (puedes elegir varios).</p>
+    <ul class="lista-enviar">${mats.map((m) => `<li><label><input type="checkbox" value="${m.id}" ${S.material && S.material.id === m.id ? 'checked' : ''}>
+      ${esc(Render.NOMBRES[m.tipo] || m.tipo)}: ${esc(m.datos.titulo || '')}</label></li>`).join('')}</ul>
+    <div class="fila"><label>Formato <select id="eFmt"><option value="pdf">PDF</option><option value="docx">Word</option></select></label>
+      <label><input type="checkbox" id="eColor" ${$('expColor').checked ? 'checked' : ''}> Color</label>
+      <label><input type="checkbox" id="eSol" ${$('expSol').checked ? 'checked' : ''}> Con soluciones</label></div>
+    <div id="eCorreo">
+      <label>Para (puedes poner varios, separados por comas)<input id="ePara" list="eContactos" placeholder="profe@colegio.es, abuela@gmail.com"></label>
+      <datalist id="eContactos">${cf.contactos.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
+      ${cf.contactos.length ? `<div class="chips">${cf.contactos.slice(0, 8).map((x) => `<button class="chip" data-add="${esc(x)}">+ ${esc(x)}</button>`).join('')}</div>` : ''}
+      <label>Asunto<input id="eAsunto"></label>
+      <label>Mensaje<textarea id="eMsg" rows="3">Hola:
+
+Te envío el material de estudio de ${esc(S.perfil.nombre)}.
+
+Un saludo${cf.nombre ? ',\n' + esc(cf.nombre) : '.'}</textarea></label>
+      <p class="nota">Se enviará ${cf.modo === 'directo' ? `directamente desde <b>${esc(cf.email || '(falta configurar el remitente)')}</b>` : cf.modo === 'programa' ? `con <b>${esc((cf.gestor || {}).nombre || 'tu programa de correo')}</b>` : `con <b>${esc((cf.gestor || {}).mapi ? cf.gestor.nombre : cf.hayClave ? 'envío directo' : 'tu programa de correo')}</b>`}. Los padres lo pueden cambiar en ⚙ Ajustes → Correo.</p>
+    </div>
+    <p class="error" id="mErr"></p>
+    <div class="acciones"><button class="btn sec" id="mNo">Cerrar</button><button class="btn sec" id="eBajar">📥 Descargar</button><button class="btn" id="eEnviar">✉ Enviar</button></div>`);
+  const elegidos = () => [...c.querySelectorAll('.lista-enviar input:checked')].map((i) => i.value);
+  const asunto = () => { const ids = elegidos(); const m = mats.find((x) => x.id === ids[0]); return m ? `${ids.length > 1 ? 'Materiales de estudio' : Render.NOMBRES[m.tipo] || 'Material'}: ${m.datos.titulo}${ids.length > 1 ? ` y ${ids.length - 1} más` : ''}` : 'Material de estudio'; };
+  const eAs = c.querySelector('#eAsunto'); eAs.value = asunto(); let tocado = false;
+  eAs.oninput = () => { tocado = true; };
+  c.querySelectorAll('.lista-enviar input').forEach((i) => { i.onchange = () => { if (!tocado) eAs.value = asunto(); }; });
+  c.querySelectorAll('[data-add]').forEach((b) => { b.onclick = () => { const i = c.querySelector('#ePara'); const v = i.value.split(/[,;\s]+/).filter(Boolean); if (!v.includes(b.dataset.add)) v.push(b.dataset.add); i.value = v.join(', '); }; });
+  if (modoInicial === 'bajar') c.querySelector('#eCorreo').hidden = true;
+  const pedido = () => ({ materialIds: elegidos(), formato: c.querySelector('#eFmt').value, color: c.querySelector('#eColor').checked, conSoluciones: c.querySelector('#eSol').checked });
+  const err = (t) => { c.querySelector('#mErr').textContent = t; };
+  c.querySelector('#mNo').onclick = cerrarModal;
+  c.querySelector('#eBajar').onclick = async () => {
+    if (!elegidos().length) return err('Marca al menos un documento.');
+    try { const r = await conCarga('Preparando los documentos…', () => api.descargar(pedido())); if (r) { cerrarModal(); alertaSimple('📥 Descargado', `${r.length} documento${r.length > 1 ? 's' : ''} guardado${r.length > 1 ? 's' : ''}. Se ha abierto la carpeta.`); } } catch (e) { err(msgError(e)); }
+  };
+  c.querySelector('#eEnviar').onclick = async () => {
+    if (c.querySelector('#eCorreo').hidden) { c.querySelector('#eCorreo').hidden = false; return; }
+    if (!elegidos().length) return err('Marca al menos un documento.');
+    if (!c.querySelector('#ePara').value.trim()) return err('Escribe a quién se envía.');
+    try {
+      const r = await conCarga('Preparando y enviando…', () => api.correo.enviar({ ...pedido(), para: c.querySelector('#ePara').value, asunto: eAs.value, mensaje: c.querySelector('#eMsg').value }));
+      cerrarModal();
+      if (r.modo === 'directo') alertaSimple('✉ Enviado', `Correo enviado con ${r.enviados} documento${r.enviados > 1 ? 's' : ''}.`);
+      else if (r.modo === 'manual') alertaSimple('✉ Casi listo', 'Se ha abierto un mensaje nuevo y la carpeta con los documentos: arrástralos al mensaje para adjuntarlos y pulsa Enviar.');
+      else if (r.cancelado) alertaSimple('✉ Cancelado', 'No se ha enviado el correo.');
+      else alertaSimple('✉ Listo', 'Tu programa de correo tiene el mensaje con los documentos adjuntos. Si no se ha enviado solo, pulsa Enviar allí.');
+    } catch (e) { err(msgError(e)); }
   };
 }
 
@@ -220,9 +374,12 @@ function actualizarModo() {
   const muestra = S.acceso && S.acceso.muestra && !S.acceso.desbloqueado;
   $('modoMuestraTag').hidden = !muestra;
   $('notaMuestra').hidden = !muestra;
-  if (muestra) $('notaMuestra').textContent = `Modo muestra: solo resumen y esquema, ${S.acceso.usosMuestra} de ${S.acceso.limiteMuestra} usos hoy.`;
+  if (muestra) $('notaMuestra').textContent = `Modo muestra: solo un trozo del resumen o del esquema, con marca de agua. No se puede descargar, enviar ni hacer ejercicios. Usos con IA hoy: ${S.acceso.usosMuestra} de ${S.acceso.limiteMuestra}.`;
   document.querySelectorAll('.tipo').forEach((b) => { b.disabled = muestra && !S.acceso.tiposMuestra.includes(b.dataset.tipo); });
   $('btnExamenOnline').disabled = muestra;
+  // Modo muestra: no se puede sacar ningún documento de la app.
+  ['btnPDF', 'btnWord', 'btnBajar', 'btnEnviar'].forEach((id) => { $(id).hidden = muestra; });
+  document.querySelectorAll('.solo-completo').forEach((el) => { el.hidden = muestra; });
 }
 
 $('btnCambiarAlumno').onclick = pantallaPerfiles;
@@ -392,6 +549,9 @@ async function exportar(formato) {
   } catch (e) { alertaSimple('No se pudo exportar', msgError(e)); }
 }
 $('btnPDF').onclick = () => exportar('pdf');
+$('btnBajar').onclick = () => abrirEnviar('bajar');
+$('btnEnviar').onclick = () => abrirEnviar('correo');
+$('relojDescanso').onclick = () => abrirDescansos();
 $('btnWord').onclick = () => exportar('docx');
 $('btnBorrarMat').onclick = () => confirmarBorrarMateriales([S.material.id]);
 $('btnVaciarMat').onclick = () => confirmarBorrarMateriales(S.materiales.map((m) => m.id));
@@ -410,6 +570,12 @@ function confirmarBorrarMateriales(ids) {
     await cargarMateriales();
   };
 }
+async function conCarga(texto, fn) {
+  const modalVisible = !$('modal').hidden;
+  $('cargandoTexto').textContent = texto; $('modal').hidden = true; $('cargando').hidden = false;
+  try { return await fn(); } finally { $('cargando').hidden = true; if (modalVisible && $('modalCaja').innerHTML) $('modal').hidden = false; }
+}
+
 function alertaSimple(titulo, texto) {
   const c = modal(`<h2>${esc(titulo)}</h2><p>${esc(texto)}</p><div class="acciones"><button class="btn" id="mSi">Vale</button></div>`);
   c.querySelector('#mSi').onclick = cerrarModal;

@@ -207,3 +207,39 @@ test('con IA: se pide «lo más importante» y se pinta el recuadro', () => {
   assert.doesNotMatch(Render.materialHTML(exam), /class="importante"/, 'en el examen no se chiva');
   assert.match(Render.materialHTML(exam, { conSoluciones: true }), /class="importante"/);
 });
+
+// ---------- Descansos, correo y modo muestra ----------
+test('descansos: se guardan por alumno, se pueden quitar y tienen límites', () => {
+  const st = new Store(fs.mkdtempSync(path.join(os.tmpdir(), 'st-')));
+  const p = st.upsertPerfil({ nombre: 'Dani', edad: 10 });
+  assert.deepEqual(st.setDescanso(p.id, { activo: false, estudioMin: '40', descansoMin: '10' }), { activo: false, estudioMin: 40, descansoMin: 10 });
+  assert.deepEqual(st.setDescanso(p.id, { activo: true, estudioMin: 1, descansoMin: 500 }), { activo: true, estudioMin: 5, descansoMin: 60 });
+  assert.equal(st.listPerfiles()[0].descanso.activo, true);
+});
+
+test('correo: servidores, direcciones, programa de correo y contactos', () => {
+  const C = require('../src/correo');
+  assert.equal(C.servidorPara('ana@gmail.com').host, 'smtp.gmail.com');
+  assert.equal(C.servidorPara('ana@hotmail.es').noDirecto, true);
+  assert.equal(C.servidorPara('ana@colegio.es').host, 'smtp.colegio.es');
+  assert.deepEqual(C.separarCorreos('a@b.es, c@d.com; a@b.es'), ['a@b.es', 'c@d.com']);
+  assert.throws(() => C.separarCorreos('a@b.es, nada'), /nada/);
+  assert.equal(C.nombreDeProgId('Thunderbird.Url.mailto').mapi, true);
+  assert.equal(C.nombreDeProgId('Outlook.URL.mailto.15').mapi, true);
+  assert.equal(C.nombreDeProgId('ChromeHTML').mapi, false);
+  assert.match(C.mailto({ para: ['a@b.es'], asunto: 'Hola y adiós', cuerpo: 'x' }), /^mailto:a%40b\.es\?subject=Hola%20y%20adi%C3%B3s&body=x$/);
+  const st = new Store(fs.mkdtempSync(path.join(os.tmpdir(), 'st-')));
+  st.setCorreo({ email: 'yo@gmail.com' }); st.addContactos(['Profe@Cole.es']); st.addContactos(['profe@cole.es', 'abu@gmail.com']);
+  assert.deepEqual(st.getCorreo().contactos, ['profe@cole.es', 'abu@gmail.com']);
+  assert.equal(st.getCorreo().email, 'yo@gmail.com');
+});
+
+test('modo muestra: solo un trozo, sin preguntas y con marca de agua', () => {
+  const { recortarMuestra } = require('../src/muestra');
+  const d = recortarMuestra({ titulo: 't', secciones: [1, 2, 3, 4, 5, 6].map((i) => ({ titulo: `S${i}`, texto: 'palabra '.repeat(60), puntos_clave: ['a', 'b'] })),
+    lo_mas_importante: ['1', '2', '3', '4'], vocabulario: [1, 2, 3, 4].map((i) => ({ termino: `t${i}`, definicion: 'd' })), preguntas: [{ tipo: 'opcion_multiple' }], esquema: [] });
+  assert.equal(d.secciones.length, 2); assert.ok(d.secciones[1].texto.endsWith('…')); assert.ok(d.secciones[1].texto.length < 300);
+  assert.equal(d.preguntas.length, 0); assert.equal(d.lo_mas_importante.length, 2); assert.equal(d.muestra, true);
+  const html = Render.materialHTML({ tipo: 'resumen', datos: d });
+  assert.match(html, /class="marca-agua"/); assert.match(html, /class="bloqueado"/);
+});

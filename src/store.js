@@ -16,6 +16,8 @@ const DEFAULTS = {
   saldo: { recargado: 0, gastado: 0, aviso: 1 },
   guardarApuntes: true, // guardar copia de las páginas importadas para reutilizarlas
   apuntes: null, // biblioteca de apuntes de cada alumno: [{ perfilId, tipo, ruta, nombre, fecha }]
+  // Correo para enviar materiales. La contraseña se guarda cifrada por Windows (safeStorage).
+  correo: { modo: 'auto', nombre: '', email: '', smtp: null, claveCifrada: '', contactos: [] },
 };
 
 class Store {
@@ -158,6 +160,22 @@ class Store {
     return perfil;
   }
 
+  setDescanso(perfilId, d) {
+    const p = this.data.perfiles.find((x) => x.id === perfilId);
+    if (!p) throw new Error('No encuentro ese alumno.');
+    p.descanso = normalizaPerfil({ ...p, descanso: d }).descanso;
+    this.save();
+    return p.descanso;
+  }
+
+  getCorreo() { return { ...DEFAULTS.correo, ...(this.data.correo || {}) }; }
+  setCorreo(c) { this.data.correo = { ...this.getCorreo(), ...c }; this.save(); return this.getCorreo(); }
+  addContactos(lista) {
+    const c = this.getCorreo();
+    const todos = [...new Set([...(lista || []).map((x) => x.toLowerCase()), ...c.contactos])].slice(0, 30);
+    this.setCorreo({ contactos: todos });
+  }
+
   deletePerfil(id) {
     this.data.perfiles = this.data.perfiles.filter((p) => p.id !== id);
     this.data.materiales = this.data.materiales.filter((m) => m.perfilId !== id);
@@ -220,8 +238,8 @@ function normalizaPerfil(p) {
       .filter((x) => x.premio) : [],
     descanso: {
       activo: p.descanso ? !!p.descanso.activo : true,
-      estudioMin: Number(p.descanso && p.descanso.estudioMin) || 25,
-      descansoMin: Number(p.descanso && p.descanso.descansoMin) || 5,
+      estudioMin: Math.max(5, Math.min(180, Math.round(Number(p.descanso && p.descanso.estudioMin) || 25))),
+      descansoMin: Math.max(1, Math.min(60, Math.round(Number(p.descanso && p.descanso.descansoMin) || 5))),
     },
     exportacion: {
       formato: (p.exportacion && p.exportacion.formato) || 'pdf',

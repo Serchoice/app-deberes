@@ -43,7 +43,7 @@
     <div class="logo peq">Estud<span>IA</span> <small>· Sello Sergio Moral</small></div>
     <div class="quien"><span id="nombreAlumno"></span> <span id="modoMuestraTag" class="tag" hidden>MODO MUESTRA</span></div>
     <div><span id="saldoTag" class="saldo" hidden></span>
-      <span id="relojDescanso" class="reloj" title="Tiempo hasta el próximo descanso"></span>
+      <span id="relojDescanso" class="reloj" title="Tiempo hasta el próximo descanso (los padres pueden cambiarlo pulsando aquí)"></span>
       <button class="btn sec" id="btnCambiarAlumno">👥 Alumnos</button>
       <button class="btn sec" data-ajustes>⚙ Ajustes</button>
       <button class="btn sec" data-salir>Salir</button></div>
@@ -112,10 +112,12 @@
           <div class="herramientas">
             <button class="btn verde" id="btnExamenOnline">🎯 Hacer los ejercicios en el ordenador</button>
             <span class="sep"></span>
-            <label><input type="checkbox" id="expColor" checked> Color</label>
-            <label><input type="checkbox" id="expSol"> Con soluciones</label>
+            <label class="solo-completo"><input type="checkbox" id="expColor" checked> Color</label>
+            <label class="solo-completo"><input type="checkbox" id="expSol"> Con soluciones</label>
             <button class="btn sec" id="btnPDF">⬇ PDF A4</button>
             <button class="btn sec" id="btnWord">⬇ Word A4</button>
+            <button class="btn sec" id="btnBajar" title="Guardar varios documentos de una vez">📥 Descargar</button>
+            <button class="btn sec" id="btnEnviar" title="Enviar uno o varios documentos por correo">✉ Enviar</button>
             <button class="btn sec" id="btnUsarMat" title="Añadir este material a la lista de apuntes para hacer con él ejercicios, un examen o un esquema">➕ Usar como apuntes</button>
             <button class="btn sec rojo" id="btnBorrarMat" title="Borrar este material">🗑</button>
           </div>

@@ -6,8 +6,12 @@ contextBridge.exposeInMainWorld('api', {
   acceso: {
     estado: inv('acceso:estado'), crearClave: inv('acceso:crearClave'), entrar: inv('acceso:entrar'),
     muestra: inv('acceso:muestra'), salir: inv('acceso:salir'), verificar: inv('acceso:verificar'),
+    padres: inv('acceso:padres'), cerrarPadres: inv('acceso:cerrarPadres'),
   },
   ajustes: { get: inv('ajustes:get'), fijarSaldo: inv('ajustes:fijarSaldo'), sumarRecarga: inv('ajustes:sumarRecarga'), setApiKey: inv('ajustes:setApiKey'), cambiarClave: inv('ajustes:cambiarClave') },
+  descansos: { guardar: inv('descansos:guardar') },
+  correo: { get: inv('correo:get'), guardar: inv('correo:guardar'), enviar: inv('correo:enviar'), servidor: inv('correo:servidor') },
+  descargar: inv('archivos:descargar'),
   perfiles: { list: inv('perfiles:list'), guardar: inv('perfiles:guardar'), borrar: inv('perfiles:borrar') },
   materiales: { list: inv('materiales:list'), borrar: inv('materiales:borrar'), borrarVarios: inv('materiales:borrarVarios'), resultado: inv('materiales:resultado') },
   elegirArchivos: inv('archivos:elegir'),

@@ -101,10 +101,16 @@
     }
 
     if (d.consejo_final) partes.push(`<div class="consejo">💡 ${esc(d.consejo_final)}</div>`);
-    if (opciones.modoMuestra) partes.push('<div class="muestra">VERSIÓN DE MUESTRA</div>');
+    if (d.muestra) {
+      partes.push('<div class="bloqueado">🔒 Esto es solo una parte del material (versión de muestra). Para verlo completo, descargarlo, enviarlo o hacer ejercicios, entra con la clave del programa.</div>');
+      partes.unshift(`<div class="marca-agua" aria-hidden="true" style="background-image:url('${MARCA}')"></div>`);
+    }
+    if (opciones.modoMuestra || d.muestra) partes.push('<div class="muestra">VERSIÓN DE MUESTRA</div>');
     return partes.join('\n');
   }
 
+  // Marca de agua repetida para el modo muestra.
+  const MARCA = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="360" height="220"><text x="20" y="140" transform="rotate(-25 180 110)" font-family="Arial" font-size="30" font-weight="700" fill="rgba(200,0,0,0.13)">MUESTRA · EstudIA</text></svg>');
   const CSS_IMPRESION = `
     @page { size: A4; margin: 16mm 15mm 18mm 15mm; }
     * { box-sizing: border-box; }
@@ -145,6 +151,8 @@
     .importante { border: 2.5px solid #e0731a; background: #fff6e8; border-radius: 10px; padding: 6px 14px 4px; margin: 12px 0; page-break-inside: avoid; }
     .importante h3 { margin: 2px 0 4px; font-size: 13pt; color: #c25a00; }
     .importante ul { margin: 0 0 4px; padding-left: 20px; } .importante li { margin-bottom: 3px; font-weight: 600; }
+    .marca-agua { position: fixed; inset: 0; pointer-events: none; }
+    .bloqueado { margin-top: 14px; padding: 10px 14px; border: 2px solid #c0392b; border-radius: 8px; color: #c0392b; font-weight: 700; }
     .consejo { margin-top: 14px; padding: 8px 12px; border: 2px dashed #1b7a4b; border-radius: 8px; }
     .muestra { position: fixed; top: 45%; left: 10%; font-size: 60pt; color: rgba(200,0,0,.15); transform: rotate(-30deg); }
     .pie { position: fixed; bottom: -10mm; left: 0; right: 0; font-size: 8pt; color: #777; text-align: center; }
@@ -158,7 +166,7 @@
       <body class="${opciones.color === false ? 'bn' : ''}">${materialHTML(mat, opciones)}</body></html>`;
   }
 
-  const api = { materialHTML, documentoImpresion, esc, SELLO, NOMBRES };
+  const api = { MARCA, materialHTML, documentoImpresion, esc, SELLO, NOMBRES };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Render = api;
 })(this);
