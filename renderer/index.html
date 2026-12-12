@@ -42,8 +42,9 @@
   <header class="barra">
     <div class="logo peq">Estud<span>IA</span> <small>· Sello Sergio Moral</small></div>
     <div class="quien"><span id="nombreAlumno"></span> <span id="modoMuestraTag" class="tag" hidden>MODO MUESTRA</span></div>
-    <div><span id="relojDescanso" class="reloj" title="Tiempo hasta el próximo descanso"></span>
-      <button class="btn sec" id="btnCambiarAlumno">👥 Cambiar alumno</button>
+    <div><span id="saldoTag" class="saldo" hidden></span>
+      <span id="relojDescanso" class="reloj" title="Tiempo hasta el próximo descanso (los padres pueden cambiarlo pulsando aquí)"></span>
+      <button class="btn sec" id="btnCambiarAlumno">👥 Alumnos</button>
       <button class="btn sec" data-ajustes>⚙ Ajustes</button>
       <button class="btn sec" data-salir>Salir</button></div>
   </header>
@@ -54,12 +55,19 @@
         <div class="fila">
           <button class="btn" id="btnArchivos">📎 PDF, Word o fotos</button>
           <button class="btn" id="btnAula">🌐 Libros del Aula Virtual</button>
+          <button class="btn sec" id="btnApuntes">🗂 Elegir de mis apuntes</button>
         </div>
         <ul id="listaFuentes" class="fuentes"></ul>
         <p class="nota" id="sinFuentes">Todavía no has añadido nada.</p>
+        <p class="nota" id="notaFuentes" hidden>Solo se usan los apuntes marcados ✔.</p>
       </div>
       <div class="tarjeta">
         <h2>2. ¿Qué quieres preparar?</h2>
+        <div class="motor" id="motor">
+          <button data-motor="ia" title="Más completo. Gasta saldo de la API.">🤖 Con IA</button>
+          <button data-motor="local" title="Más sencillo. Gratis y sin Internet.">🆓 Sin IA (gratis)</button>
+        </div>
+        <p class="nota" id="motorNota"></p>
         <label>Asignatura
           <select id="materia">
             <option value="">La detecto yo sola</option>
@@ -71,17 +79,37 @@
           </select></label>
         <label>Indicaciones (opcional)
           <input id="indicaciones" placeholder="Ej.: solo el tema 3, más ejercicios de fracciones…"></label>
-        <div class="tipos">
-          <button class="tipo" data-tipo="resumen">📘<b>Resumen</b></button>
-          <button class="tipo" data-tipo="esquema">🧭<b>Esquema</b></button>
-          <button class="tipo" data-tipo="ejercicios">✏️<b>Ejercicios</b></button>
-          <button class="tipo" data-tipo="examen">📝<b>Examen</b></button>
+        <div class="pestanas" id="pestanas" role="tablist">
+          <button class="pestana" data-pestana="resumen" role="tab">📘 Resumen</button>
+          <button class="pestana" data-pestana="esquema" role="tab">🧭 Esquema</button>
+          <button class="pestana" data-pestana="ejercicios" role="tab">🎯 Ejercicios online</button>
+          <button class="pestana" data-pestana="examen" role="tab">📝 Examen</button>
+        </div>
+        <div class="panel-pestana" id="panelPestana">
+          <p class="nota" id="pestanaNota"></p>
+          <label class="opcion-check" id="filaInfantil"><input type="checkbox" id="optInfantil"> 🧒 Explicación fácil para niños <small>(mismo contenido y mismos términos, explicados con palabras más sencillas)</small></label>
+          <div id="opcionesPreg">
+            <div class="fila">
+              <label style="flex:1">Nº de preguntas<select id="numPreg">
+                <option value="5">5</option><option value="10" selected>10</option><option value="15">15</option>
+                <option value="20">20</option><option value="25">25</option><option value="30">30</option></select></label>
+              <label style="flex:1">Dificultad<select id="dificultad">
+                <option value="facil">Fácil</option><option value="normal" selected>Normal</option><option value="dificil">Difícil</option></select></label>
+            </div>
+            <label>Tipo de preguntas<select id="tiposPreg">
+              <option value="mezcla">Mezcla</option><option value="test">Solo tipo test</option><option value="escribir">Solo escribir la respuesta</option><option value="juegos">Solo juegos</option></select></label>
+            <label class="opcion-check"><input type="checkbox" id="optJuegos"> 🎲 Incluir juegos <small>(unir, completar palabras, ordenar frases, sopa de letras)</small></label>
+            <label class="opcion-check" id="filaDesordenar"><input type="checkbox" id="optDesordenar" checked> 🔀 Desordenar las preguntas</label>
+          </div>
+          <button class="btn grande" id="btnGenerar" data-tipo="resumen">📘 Hacer el resumen</button>
         </div>
         <p class="nota" id="notaMuestra" hidden></p>
+        <p class="aviso-saldo" id="avisoSaldo" hidden></p>
+        <p class="nota" id="ultimoCoste" hidden></p>
         <p class="error" id="genError"></p>
       </div>
       <div class="tarjeta">
-        <h2>Mis materiales</h2>
+        <div class="cab-materiales"><h2>Mis materiales</h2><button class="btn sec rojo peq" id="btnVaciarMat" title="Quitar todos los materiales de la lista">🗑 Vaciar lista</button></div>
         <ul id="listaMateriales" class="materiales"></ul>
       </div>
     </div>
@@ -92,10 +120,14 @@
           <div class="herramientas">
             <button class="btn verde" id="btnExamenOnline">🎯 Hacer los ejercicios en el ordenador</button>
             <span class="sep"></span>
-            <label><input type="checkbox" id="expColor" checked> Color</label>
-            <label><input type="checkbox" id="expSol"> Con soluciones</label>
+            <label class="solo-completo"><input type="checkbox" id="expColor" checked> Color</label>
+            <label class="solo-completo"><input type="checkbox" id="expSol"> Con soluciones</label>
             <button class="btn sec" id="btnPDF">⬇ PDF A4</button>
             <button class="btn sec" id="btnWord">⬇ Word A4</button>
+            <button class="btn sec" id="btnBajar" title="Guardar varios documentos de una vez">📥 Descargar</button>
+            <button class="btn sec" id="btnEnviar" title="Enviar uno o varios documentos por correo">✉ Enviar</button>
+            <button class="btn" id="btnMejorar" title="Pedir cambios a este resumen o esquema, como en el chat">✨ Mejorar</button>
+            <button class="btn sec" id="btnUsarMat" title="Añadir este material a la lista de apuntes para hacer con él ejercicios, un examen o un esquema">➕ Usar como apuntes</button>
             <button class="btn sec rojo" id="btnBorrarMat" title="Borrar este material">🗑</button>
           </div>
           <article id="contenido" class="papel"></article>
@@ -135,6 +167,7 @@
 <!-- MODALES -->
 <div id="modal" class="capa" hidden><div class="tarjeta modal" id="modalCaja"></div></div>
 
+<script src="../node_modules/marked/lib/marked.umd.js"></script>
 <script src="render.js"></script>
 <script src="sonidos.js"></script>
 <script src="app.js"></script>

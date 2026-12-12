@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Visor de prueba</title>
+<style>
+ body{margin:0;background:#ccd4dc;font-family:Arial;overflow:hidden;height:100vh}
+ .top{height:36px;background:#00475a;color:#fff;text-align:right;padding:8px 16px;box-sizing:border-box}
+ .tools{height:50px}
+ .libro{position:absolute;left:15%;top:100px;width:70%;display:flex}
+ .libro img{width:50%;display:block}
+ .pie{position:absolute;bottom:10px;left:0;right:0;text-align:center}
+ .pie input{width:120px;text-align:center;font-size:16px}
+ #sig{position:absolute;right:6px;top:50%;width:44px;height:44px;border-radius:50%;background:#ddd;cursor:pointer;text-align:center;line-height:44px;font-size:22px}
+</style></head><body>
+<div class="top">⌄ Minimizar ✕ Cerrar</div><div class="tools"></div>
+<div class="libro"><img id="izq"><img id="der"></div>
+<div id="sig" aria-label="Página siguiente">›</div>
+<div class="pie"><input id="pag" value="18 - 19" readonly></div>
+<script>
+const frases = ['In this unit we learn about free time activities.', 'I usually play football on Saturday.', 'She sometimes meets her friends in the park.', 'We never watch TV in the morning.', 'He always walks the dog after school.', 'They hardly ever go to the cinema.'];
+function pagina(n) {
+  const c = document.createElement('canvas'); c.width = 600; c.height = 780; const x = c.getContext('2d');
+  x.fillStyle = '#fff'; x.fillRect(0, 0, 600, 780); x.fillStyle = '#c2185b'; x.fillRect(0, 0, 600, 60);
+  x.fillStyle = '#fff'; x.font = 'bold 30px Arial'; x.fillText('Lesson ' + Math.ceil(n / 2), 20, 42);
+  x.fillStyle = '#222'; x.font = '18px Arial';
+  for (let i = 0; i < 6; i++) x.fillText((i + 1) + ' ' + frases[(i + n) % 6], 20, 110 + i * 40);
+  x.fillText('Page ' + n, 260, 760);
+  return c.toDataURL();
+}
+let p = 18;
+function ver() { izq.src = pagina(p); der.src = pagina(p + 1); document.getElementById('pag').value = p + ' - ' + (p + 1); }
+document.getElementById('sig').onclick = () => { if (p < 24) { p += 2; setTimeout(ver, 300); } };
+ver();
+</script></body></html>

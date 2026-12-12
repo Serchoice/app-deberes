@@ -10,6 +10,29 @@ const S = {
 
 const msgError = (e) => String((e && e.message) || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
+const dolares = (n) => `${(Number(n) || 0).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $`;
+const costeTxt = (n) => (n > 0 && n < 0.01 ? 'menos de 0,01 $' : dolares(n));
+
+// Saldo estimado de la cuenta de la API (lo anotan los padres en Ajustes).
+function pintarSaldo() {
+  const sa = S.acceso && S.acceso.saldo;
+  const tag = $('saldoTag');
+  const configurado = sa && sa.recargado > 0;
+  tag.hidden = !configurado;
+  $('avisoSaldo').hidden = true;
+  if (!configurado) return;
+  const bajo = sa.restante <= sa.aviso;
+  tag.textContent = `💰 Saldo aprox.: ${dolares(Math.max(0, sa.restante))}`;
+  tag.classList.toggle('bajo', bajo);
+  tag.title = `Estimación: ${dolares(sa.recargado)} anotados − ${dolares(sa.gastado)} gastados. Puede no coincidir al céntimo con la web de Anthropic.`;
+  if (bajo) {
+    $('avisoSaldo').hidden = false;
+    $('avisoSaldo').textContent = sa.restante <= 0
+      ? '⚠️ Según la estimación, el saldo de la IA se ha acabado. Pide a tus padres que lo recarguen.'
+      : `⚠️ Queda poco saldo para la IA (unos ${dolares(sa.restante)}). Avisa a tus padres.`;
+  }
+}
+
 function mostrar(id) {
   document.querySelectorAll('.pantalla').forEach((p) => { p.hidden = p.id !== id; });
 }
@@ -29,7 +52,7 @@ async function iniciar() {
 $('btnCrearClave').onclick = async () => {
   const a = $('claveNueva1').value; const b = $('claveNueva2').value;
   if (a !== b) { $('accesoError').textContent = 'Las dos claves no coinciden.'; return; }
-  try { await api.acceso.crearClave(a); await tras_entrar(); } catch (e) { $('accesoError').textContent = msgError(e); }
+  try { await api.acceso.crearClave(a); S.padresHasta = Date.now() + 9 * 60 * 1000; await tras_entrar(); } catch (e) { $('accesoError').textContent = msgError(e); }
 };
 $('btnEntrar').onclick = async () => {
   try { await api.acceso.entrar($('claveEntrar').value); $('claveEntrar').value = ''; await tras_entrar(); } catch (e) { $('accesoError').textContent = msgError(e); }
@@ -49,17 +72,26 @@ document.querySelectorAll('[data-ajustes]').forEach((b) => { b.onclick = () => a
 // ======================= MODAL =======================
 function modal(html) { $('modalCaja').innerHTML = html; $('modal').hidden = false; return $('modalCaja'); }
 function cerrarModal() { $('modal').hidden = true; $('modalCaja').innerHTML = ''; }
+// Al salir de una ventana de padres se cierra la zona de padres.
+function cerrarZonaPadres() { cerrarModal(); S.padresHasta = 0; api.acceso.cerrarPadres(); }
 
+// Zona de padres: SIEMPRE se pide la clave (aunque el programa ya esté abierto),
+// para que el alumno no pueda cambiar ajustes, descansos, alumnos ni el correo.
 async function pedirClavePadres() {
-  if (S.acceso.desbloqueado) return true;
+  if (S.padresHasta && Date.now() < S.padresHasta) return true;
   return new Promise((resolve) => {
     const c = modal(`<h2>Zona de padres</h2><p>Escribe la clave del programa.</p>
       <input type="password" id="mClave"><p class="error" id="mErr"></p>
       <div class="acciones"><button class="btn sec" id="mNo">Cancelar</button><button class="btn" id="mSi">Entrar</button></div>`);
     c.querySelector('#mClave').focus();
+    c.querySelector('#mClave').onkeydown = (e) => { if (e.key === 'Enter') c.querySelector('#mSi').click(); };
     c.querySelector('#mNo').onclick = () => { cerrarModal(); resolve(false); };
     c.querySelector('#mSi').onclick = async () => {
-      try { await api.acceso.entrar(c.querySelector('#mClave').value); S.acceso = await api.acceso.estado(); actualizarModo(); cerrarModal(); resolve(true); } catch (e) { c.querySelector('#mErr').textContent = msgError(e); }
+      try {
+        await api.acceso.padres(c.querySelector('#mClave').value);
+        S.padresHasta = Date.now() + 9 * 60 * 1000;
+        S.acceso = await api.acceso.estado(); actualizarModo(); cerrarModal(); resolve(true);
+      } catch (e) { c.querySelector('#mErr').textContent = msgError(e); }
     };
   });
 }
@@ -67,26 +99,47 @@ async function pedirClavePadres() {
 async function abrirAjustes(primeraVez) {
   if (!(await pedirClavePadres())) return;
   const aj = await api.ajustes.get();
+  S.acceso = await api.acceso.estado();
+  const sa = S.acceso.saldo;
   const c = modal(`<h2>⚙ Ajustes (zona de padres)</h2>
-    ${primeraVez ? '<p><b>Último paso:</b> la app usa la inteligencia artificial Claude para leer los apuntes. Pega aquí tu clave de la API.</p>' : ''}
+    ${primeraVez ? '<p><b>Último paso:</b> para el modo <b>Con IA</b> la app usa Claude y necesita tu clave de la API. Si no tienes, déjalo vacío: el modo <b>Sin IA (gratis)</b> funciona sin clave.</p>' : ''}
     <label>Clave de la API de Claude ${aj.apiKey ? `<small>(guardada: ${esc(aj.apiKey)})</small>` : ''}
       <input type="password" id="mApi" placeholder="sk-ant-..."></label>
     <p class="nota">Se consigue en console.anthropic.com → API Keys. Se guarda solo en este ordenador.</p>
+    <hr><h2>💰 Saldo de la IA</h2>
+    <div class="caja-saldo">${sa.recargado > 0
+    ? `Saldo restante aproximado: <span class="grande">${dolares(Math.max(0, sa.restante))}</span><br><small>Gastado hasta ahora: ${dolares(sa.gastado)}</small>`
+    : 'Todavía no has anotado el saldo. Escribe abajo cuánto tienes en la cuenta.'}</div>
+    <p class="nota">Es una <b>estimación</b>: la app calcula lo que cuesta cada resumen o examen con los precios públicos de Claude y lo resta. Anthropic no deja ver el saldo real con la clave de la API; para verlo exacto entra en console.anthropic.com → Billing, y si no coincide, corrígelo aquí.</p>
+    <div class="fila"><label style="flex:1">Saldo que hay ahora ($)<input id="mSaldo" type="text" inputmode="decimal" placeholder="${sa.recargado > 0 ? 'Solo si quieres corregirlo' : 'Ej.: 5'}"></label>
+      <label style="flex:1">He recargado ($)<input id="mRecarga" type="text" inputmode="decimal" placeholder="Ej.: 10"></label>
+      <label style="flex:1">Avisar si quedan menos de ($)<input id="mAviso" type="text" inputmode="decimal" value="${String(sa.aviso).replace('.', ',')}"></label></div>
+    <hr><h2>⏰ Descansos, ✉ correo y 🧠 calidad</h2>
+    <div class="fila"><button class="btn sec" id="mDescansos">⏰ Configurar descansos</button><button class="btn sec" id="mCorreo">✉ Configurar correo</button><button class="btn sec" id="mCalidad">🧠 Calidad de la IA y consumo</button></div>
     <hr><h2>Cambiar la clave del programa</h2>
     <input type="password" id="mAct" placeholder="Clave actual">
     <input type="password" id="mNue" placeholder="Clave nueva">
     <p class="error" id="mErr"></p>
     <div class="acciones"><button class="btn sec" id="mNo">Cerrar</button><button class="btn" id="mSi">Guardar</button></div>
     <p class="nota" style="text-align:center">EstudIA · Sello Sergio Moral</p>`);
-  c.querySelector('#mNo').onclick = cerrarModal;
+  c.querySelector('#mNo').onclick = cerrarZonaPadres;
+  c.querySelector('#mDescansos').onclick = () => abrirDescansos();
+  c.querySelector('#mCorreo').onclick = () => abrirCorreo();
+  c.querySelector('#mCalidad').onclick = () => abrirCalidad();
   c.querySelector('#mSi').onclick = async () => {
     try {
       const k = c.querySelector('#mApi').value.trim();
       if (k) await api.ajustes.setApiKey(k);
+      const vSaldo = c.querySelector('#mSaldo').value.trim();
+      const vRec = c.querySelector('#mRecarga').value.trim();
+      const vAviso = c.querySelector('#mAviso').value.trim();
+      if (vSaldo || vAviso !== String(sa.aviso).replace('.', ',')) await api.ajustes.fijarSaldo(vSaldo || null, vAviso);
+      if (vRec) await api.ajustes.sumarRecarga(vRec);
       const act = c.querySelector('#mAct').value; const nue = c.querySelector('#mNue').value;
       if (act || nue) await api.ajustes.cambiarClave(act, nue);
       S.acceso = await api.acceso.estado();
-      cerrarModal();
+      pintarSaldo();
+      cerrarZonaPadres();
     } catch (e) { c.querySelector('#mErr').textContent = msgError(e); }
   };
 }
@@ -142,8 +195,8 @@ async function editarPerfil(p) {
   };
   (pr.premios.length ? pr.premios : [{ minimo: 9, premio: '' }]).forEach(filaPremio);
   c.querySelector('#pMasPremio').onclick = () => filaPremio({ minimo: 7, premio: '' });
-  c.querySelector('#mNo').onclick = cerrarModal;
-  if (p) c.querySelector('#pBorrar').onclick = async () => { await api.perfiles.borrar(p.id); cerrarModal(); pantallaPerfiles(); };
+  c.querySelector('#mNo').onclick = cerrarZonaPadres;
+  if (p) c.querySelector('#pBorrar').onclick = async () => { await api.perfiles.borrar(p.id); cerrarZonaPadres(); pantallaPerfiles(); };
   c.querySelector('#mSi').onclick = async () => {
     const nombre = c.querySelector('#pNom').value.trim();
     if (!nombre) { c.querySelector('#mErr').textContent = 'Pon un nombre.'; return; }
@@ -156,16 +209,250 @@ async function editarPerfil(p) {
       descanso: { activo: c.querySelector('#pDesc').checked, estudioMin: c.querySelector('#pEst').value, descansoMin: c.querySelector('#pDes').value },
     };
     if (!c.querySelector('#pCurso').value.trim() && p && p.edad !== edad) datos.curso = '';
-    try { await api.perfiles.guardar(datos); cerrarModal(); pantallaPerfiles(); } catch (e) { c.querySelector('#mErr').textContent = msgError(e); }
+    try { await api.perfiles.guardar(datos); cerrarZonaPadres(); pantallaPerfiles(); } catch (e) { c.querySelector('#mErr').textContent = msgError(e); }
   };
+}
+
+// ---------- Descansos (zona de padres) ----------
+async function abrirDescansos() {
+  if (!(await pedirClavePadres())) return;
+  const perfiles = await api.perfiles.list();
+  const c = modal(`<h2>⏰ Descansos</h2>
+    <p class="nota">Cada cuánto tiempo de estudio se para la app para descansar, y cuánto dura el descanso. Si quitas la casilla, ese alumno no tendrá descansos. Solo se puede cambiar con la clave de padres.</p>
+    <table class="tabla-descansos"><tr><th>Alumno</th><th>Descansos</th><th>Estudiar (min)</th><th>Descansar (min)</th></tr>
+    ${perfiles.map((p) => `<tr data-id="${p.id}"><td>${esc(p.avatar || '')} ${esc(p.nombre)}</td>
+      <td><label><input type="checkbox" class="dAct" ${p.descanso.activo ? 'checked' : ''}> Activados</label></td>
+      <td><input type="number" class="dEst" min="5" max="180" value="${p.descanso.estudioMin}"></td>
+      <td><input type="number" class="dDes" min="1" max="60" value="${p.descanso.descansoMin}"></td></tr>`).join('')}</table>
+    ${perfiles.length ? '' : '<p>Todavía no hay alumnos.</p>'}
+    <p class="error" id="mErr"></p>
+    <div class="acciones"><button class="btn sec" id="mNo">Cerrar</button><button class="btn" id="mSi">Guardar</button></div>`);
+  const pintar = (tr) => { const on = tr.querySelector('.dAct').checked; tr.querySelectorAll('input[type=number]').forEach((i) => { i.disabled = !on; }); };
+  c.querySelectorAll('tr[data-id]').forEach((tr) => { pintar(tr); tr.querySelector('.dAct').onchange = () => pintar(tr); });
+  c.querySelector('#mNo').onclick = cerrarZonaPadres;
+  c.querySelector('#mSi').onclick = async () => {
+    try {
+      for (const tr of c.querySelectorAll('tr[data-id]')) {
+        const d = await api.descansos.guardar(tr.dataset.id, { activo: tr.querySelector('.dAct').checked, estudioMin: tr.querySelector('.dEst').value, descansoMin: tr.querySelector('.dDes').value });
+        if (S.perfil && S.perfil.id === tr.dataset.id) { S.perfil.descanso = d; if (!$('principal').hidden) iniciarDescanso(); }
+      }
+      cerrarZonaPadres();
+    } catch (e) { c.querySelector('#mErr').textContent = msgError(e); }
+  };
+}
+
+// ---------- Correo (zona de padres) ----------
+const AYUDA_MODO = {
+  auto: 'La app elige: el programa de correo del ordenador si es compatible; si no, el envío directo.',
+  programa: 'Se abre tu programa de correo (Outlook de Office, Thunderbird…) con el mensaje escrito y los archivos adjuntos; solo tienes que pulsar Enviar.',
+  directo: 'La app envía el correo directamente con tu cuenta. Hace falta la contraseña del correo (en Gmail, una «contraseña de aplicación»).',
+};
+async function abrirCorreo() {
+  if (!(await pedirClavePadres())) return;
+  const cf = await api.correo.get();
+  const g = cf.gestor || {};
+  const c = modal(`<h2>✉ Correo</h2>
+    <div class="caja-saldo">Programa de correo de este ordenador: <b>${esc(g.nombre || 'desconocido')}</b><br>
+      <small>${g.mapi ? 'Es compatible: la app puede abrirlo con los archivos ya adjuntos.' : 'No deja adjuntar archivos desde otras apps. Usa el envío directo, o la app abrirá un mensaje nuevo y la carpeta con los archivos para que los arrastres.'}</small></div>
+    <label>Cómo enviar<select id="cModo">
+      <option value="auto">Automático</option><option value="programa">Programa de correo del ordenador</option><option value="directo">Envío directo desde la app</option></select></label>
+    <p class="nota" id="cAyudaModo"></p>
+    <h2>Remitente</h2>
+    <div class="fila"><label style="flex:1">Nombre<input id="cNombre" value="${esc(cf.nombre || '')}" placeholder="Ej.: Familia Moral"></label>
+      <label style="flex:1">Correo<input id="cEmail" type="email" value="${esc(cf.email || '')}" placeholder="tucorreo@gmail.com"></label></div>
+    <div id="cDirecto">
+      <label>Contraseña del correo ${cf.hayClave ? '<small>(guardada; escribe otra solo para cambiarla)</small>' : ''}<input id="cClave" type="password" autocomplete="new-password"></label>
+      <p class="nota" id="cAyudaSrv"></p>
+      <details><summary>Servidor (avanzado)</summary>
+        <div class="fila"><label style="flex:2">Servidor SMTP<input id="cHost" value="${esc((cf.smtp && cf.smtp.host) || '')}" placeholder="Se rellena solo"></label>
+          <label style="flex:1">Puerto<input id="cPort" type="number" value="${esc((cf.smtp && cf.smtp.port) || '')}" placeholder="465"></label>
+          <label style="flex:2">Usuario<input id="cUsu" value="${esc((cf.smtp && cf.smtp.usuario) || '')}" placeholder="El mismo correo"></label></div>
+      </details>
+      ${cf.hayClave ? '<label><input type="checkbox" id="cBorrarClave"> Olvidar la contraseña guardada</label>' : ''}
+    </div>
+    <p class="nota">La contraseña se guarda cifrada en este ordenador y solo se cambia con la clave de padres.</p>
+    ${cf.contactos.length ? `<h2>Destinatarios guardados</h2><div class="chips">${cf.contactos.map((x) => `<span class="chip">${esc(x)} <button class="x" data-quitar="${esc(x)}">✖</button></span>`).join('')}</div>` : ''}
+    <p class="error" id="mErr"></p>
+    <div class="acciones"><button class="btn sec" id="mNo">Cerrar</button><button class="btn" id="mSi">Guardar</button></div>`);
+  let contactos = cf.contactos.slice();
+  c.querySelectorAll('[data-quitar]').forEach((b) => { b.onclick = () => { contactos = contactos.filter((x) => x !== b.dataset.quitar); b.parentElement.remove(); }; });
+  const modo = c.querySelector('#cModo'); modo.value = cf.modo || 'auto';
+  const pintar = async () => {
+    c.querySelector('#cAyudaModo').textContent = AYUDA_MODO[modo.value];
+    c.querySelector('#cDirecto').hidden = modo.value === 'programa';
+    const srv = await api.correo.servidor(c.querySelector('#cEmail').value.trim());
+    c.querySelector('#cAyudaSrv').textContent = srv ? `${srv.nombre}: servidor ${srv.host}. ${srv.ayuda || ''}` : '';
+    c.querySelector('#cHost').placeholder = srv ? srv.host : 'Se rellena solo';
+    c.querySelector('#cPort').placeholder = srv ? srv.port : '465';
+  };
+  modo.onchange = pintar; c.querySelector('#cEmail').oninput = pintar; pintar();
+  c.querySelector('#mNo').onclick = cerrarZonaPadres;
+  c.querySelector('#mSi').onclick = async () => {
+    try {
+      const host = c.querySelector('#cHost').value.trim();
+      await api.correo.guardar({
+        modo: modo.value, nombre: c.querySelector('#cNombre').value, email: c.querySelector('#cEmail').value,
+        clave: c.querySelector('#cClave').value, borrarClave: !!(c.querySelector('#cBorrarClave') || {}).checked, contactos,
+        smtp: host ? { host, port: c.querySelector('#cPort').value || 465, usuario: c.querySelector('#cUsu').value } : null,
+      });
+      cerrarZonaPadres();
+    } catch (e) { c.querySelector('#mErr').textContent = msgError(e); }
+  };
+}
+
+// ---------- Descargar y enviar por correo ----------
+async function abrirEnviar(modoInicial) {
+  const cf = await api.correo.get();
+  const mats = S.materiales || [];
+  const c = modal(`<h2>📥 Descargar o ✉ enviar por correo</h2>
+    <p class="nota">Marca los documentos (puedes elegir varios).</p>
+    <ul class="lista-enviar">${mats.map((m) => `<li><label><input type="checkbox" value="${m.id}" ${S.material && S.material.id === m.id ? 'checked' : ''}>
+      ${esc(Render.NOMBRES[m.tipo] || m.tipo)}: ${esc(m.datos.titulo || '')}</label></li>`).join('')}</ul>
+    <div class="fila"><label>Formato <select id="eFmt"><option value="pdf">PDF</option><option value="docx">Word</option></select></label>
+      <label><input type="checkbox" id="eColor" ${$('expColor').checked ? 'checked' : ''}> Color</label>
+      <label><input type="checkbox" id="eSol" ${$('expSol').checked ? 'checked' : ''}> Con soluciones</label></div>
+    <div id="eCorreo">
+      <label>Para (puedes poner varios, separados por comas)<input id="ePara" list="eContactos" placeholder="profe@colegio.es, abuela@gmail.com"></label>
+      <datalist id="eContactos">${cf.contactos.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
+      ${cf.contactos.length ? `<div class="chips">${cf.contactos.slice(0, 8).map((x) => `<button class="chip" data-add="${esc(x)}">+ ${esc(x)}</button>`).join('')}</div>` : ''}
+      <label>Asunto<input id="eAsunto"></label>
+      <label>Mensaje<textarea id="eMsg" rows="3">Hola:
+
+Te envío el material de estudio de ${esc(S.perfil.nombre)}.
+
+Un saludo${cf.nombre ? ',\n' + esc(cf.nombre) : '.'}</textarea></label>
+      <p class="nota">Se enviará ${cf.modo === 'directo' ? `directamente desde <b>${esc(cf.email || '(falta configurar el remitente)')}</b>` : cf.modo === 'programa' ? `con <b>${esc((cf.gestor || {}).nombre || 'tu programa de correo')}</b>` : `con <b>${esc((cf.gestor || {}).mapi ? cf.gestor.nombre : cf.hayClave ? 'envío directo' : 'tu programa de correo')}</b>`}. Los padres lo pueden cambiar en ⚙ Ajustes → Correo.</p>
+    </div>
+    <p class="error" id="mErr"></p>
+    <div class="acciones"><button class="btn sec" id="mNo">Cerrar</button><button class="btn sec" id="eBajar">📥 Descargar</button><button class="btn" id="eEnviar">✉ Enviar</button></div>`);
+  const elegidos = () => [...c.querySelectorAll('.lista-enviar input:checked')].map((i) => i.value);
+  const asunto = () => { const ids = elegidos(); const m = mats.find((x) => x.id === ids[0]); return m ? `${ids.length > 1 ? 'Materiales de estudio' : Render.NOMBRES[m.tipo] || 'Material'}: ${m.datos.titulo}${ids.length > 1 ? ` y ${ids.length - 1} más` : ''}` : 'Material de estudio'; };
+  const eAs = c.querySelector('#eAsunto'); eAs.value = asunto(); let tocado = false;
+  eAs.oninput = () => { tocado = true; };
+  c.querySelectorAll('.lista-enviar input').forEach((i) => { i.onchange = () => { if (!tocado) eAs.value = asunto(); }; });
+  c.querySelectorAll('[data-add]').forEach((b) => { b.onclick = () => { const i = c.querySelector('#ePara'); const v = i.value.split(/[,;\s]+/).filter(Boolean); if (!v.includes(b.dataset.add)) v.push(b.dataset.add); i.value = v.join(', '); }; });
+  if (modoInicial === 'bajar') c.querySelector('#eCorreo').hidden = true;
+  const pedido = () => ({ materialIds: elegidos(), formato: c.querySelector('#eFmt').value, color: c.querySelector('#eColor').checked, conSoluciones: c.querySelector('#eSol').checked });
+  const err = (t) => { c.querySelector('#mErr').textContent = t; };
+  c.querySelector('#mNo').onclick = cerrarModal;
+  c.querySelector('#eBajar').onclick = async () => {
+    if (!elegidos().length) return err('Marca al menos un documento.');
+    try { const r = await conCarga('Preparando los documentos…', () => api.descargar(pedido())); if (r) { cerrarModal(); alertaSimple('📥 Descargado', `${r.length} documento${r.length > 1 ? 's' : ''} guardado${r.length > 1 ? 's' : ''}. Se ha abierto la carpeta.`); } } catch (e) { err(msgError(e)); }
+  };
+  c.querySelector('#eEnviar').onclick = async () => {
+    if (c.querySelector('#eCorreo').hidden) { c.querySelector('#eCorreo').hidden = false; return; }
+    if (!elegidos().length) return err('Marca al menos un documento.');
+    if (!c.querySelector('#ePara').value.trim()) return err('Escribe a quién se envía.');
+    try {
+      const r = await conCarga('Preparando y enviando…', () => api.correo.enviar({ ...pedido(), para: c.querySelector('#ePara').value, asunto: eAs.value, mensaje: c.querySelector('#eMsg').value }));
+      cerrarModal();
+      if (r.modo === 'directo') alertaSimple('✉ Enviado', `Correo enviado con ${r.enviados} documento${r.enviados > 1 ? 's' : ''}.`);
+      else if (r.modo === 'manual') alertaSimple('✉ Casi listo', 'Se ha abierto un mensaje nuevo y la carpeta con los documentos: arrástralos al mensaje para adjuntarlos y pulsa Enviar.');
+      else if (r.cancelado) alertaSimple('✉ Cancelado', 'No se ha enviado el correo.');
+      else alertaSimple('✉ Listo', 'Tu programa de correo tiene el mensaje con los documentos adjuntos. Si no se ha enviado solo, pulsa Enviar allí.');
+    } catch (e) { err(msgError(e)); }
+  };
+}
+
+// ---------- «Mejorar este resumen» ----------
+const ATAJOS_MEJORA = ['Añade más ejemplos', 'Explica más fácil los conceptos difíciles, sin quitarlos', 'Añade una tabla resumen al final',
+  'Hazlo un poco más corto sin quitar conceptos', 'Revisa que no falte nada de los apuntes y añádelo'];
+function abrirMejorar() {
+  const m = S.material;
+  const hist = (m.mejoras || []).slice().reverse();
+  const c = modal(`<h2>✨ Mejorar este ${m.tipo === 'esquema' ? 'esquema' : 'resumen'}</h2>
+    <p class="nota">Pide los cambios como en el chat. Solo se cambia lo que pidas (no se rehace todo) y puedes pedir cambios uno detrás de otro.</p>
+    <div class="chips">${ATAJOS_MEJORA.map((a) => `<button class="chip" data-atajo="${esc(a)}">${esc(a)}</button>`).join('')}</div>
+    <textarea id="mjTexto" rows="3" placeholder="Ej.: añade los ejemplos del libro sobre los vertebrados y explica qué es la fotosíntesis"></textarea>
+    <label><input type="checkbox" id="mjApuntes"> Consultar también los apuntes originales (para añadir información que falte; gasta algo más)</label>
+    ${hist.length ? `<h2>Cambios hechos</h2><ul class="historial">${hist.slice(0, 6).map((h) => `<li>${esc(h.instruccion)}${h.explicacion ? ` — <small>${esc(h.explicacion)}</small>` : ''} <small>(${costeTxt(h.coste)})</small></li>`).join('')}</ul>` : ''}
+    <p class="error" id="mErr"></p>
+    <div class="acciones">${(m.versiones || []).length ? '<button class="btn sec" id="mjDeshacer">↩ Deshacer el último cambio</button>' : ''}<span class="sep"></span>
+      <button class="btn sec" id="mNo">Cerrar</button><button class="btn" id="mSi">✨ Aplicar</button></div>`);
+  c.querySelectorAll('[data-atajo]').forEach((b) => { b.onclick = () => { const t = c.querySelector('#mjTexto'); t.value = t.value ? `${t.value.trim()}. ${b.dataset.atajo}` : b.dataset.atajo; }; });
+  c.querySelector('#mNo').onclick = cerrarModal;
+  const d = c.querySelector('#mjDeshacer');
+  if (d) d.onclick = async () => { try { const mat = await api.materiales.deshacer(m.id); await cargarMateriales(); verMaterial(S.materiales.find((x) => x.id === mat.id) || mat); cerrarModal(); } catch (e) { c.querySelector('#mErr').textContent = msgError(e); } };
+  c.querySelector('#mSi').onclick = async () => {
+    const instruccion = c.querySelector('#mjTexto').value.trim();
+    if (!instruccion) { c.querySelector('#mErr').textContent = 'Escribe qué quieres cambiar.'; return; }
+    try {
+      const r = await conCarga('Aplicando los cambios…', () => api.materiales.mejorar({ materialId: m.id, instruccion, conApuntes: c.querySelector('#mjApuntes').checked }));
+      cerrarModal();
+      await cargarMateriales(); S.acceso = await api.acceso.estado(); pintarSaldo();
+      verMaterial(S.materiales.find((x) => x.id === m.id) || r.material);
+      $('ultimoCoste').hidden = false;
+      $('ultimoCoste').textContent = `✨ ${r.explicacion || 'Cambios aplicados'} · ${costeTxt(r.coste)}`;
+    } catch (e) { c.querySelector('#mErr').textContent = msgError(e); }
+  };
+}
+
+// ---------- Calidad de la IA (zona de padres) ----------
+const NOMBRE_ESFUERZO = { medium: 'Medio (más barato)', high: 'Alto (recomendado)', xhigh: 'Muy alto (más caro y lento)' };
+async function abrirCalidad() {
+  if (!(await pedirClavePadres())) return;
+  const esfuerzo = await api.ia.esfuerzo();
+  const consumo = (await api.ia.consumo()).slice().reverse();
+  const media = (filtro) => { const l = consumo.filter(filtro); return l.length ? l.reduce((a, x) => a + (x.coste || 0), 0) / l.length : null; };
+  const mNuevo = media((x) => x.accion === 'resumen' && x.esfuerzo && x.maxTokens >= 64000);
+  const c = modal(`<h2>🧠 Calidad de la IA</h2>
+    <label>Nivel de razonamiento<select id="qEsf">${Object.entries(NOMBRE_ESFUERZO).map(([k, v]) => `<option value="${k}" ${k === esfuerzo ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+    <p class="nota">Cuanto más alto, más piensa la IA antes de escribir (mejor calidad, más tokens y más tiempo).</p>
+    <div class="fila"><button class="btn sec" id="qModelo">✔ Comprobar el modelo con Anthropic</button><button class="btn sec" id="qComparar">🔬 Comparar antes / después</button></div>
+    <p id="qModeloRes" class="nota"></p>
+    <h2>📊 Consumo real</h2>
+    <p class="nota">${mNuevo != null ? `Coste medio real por resumen (versión nueva): <b>${costeTxt(mNuevo)}</b>. ` : ''}Datos que devuelve la API en cada llamada.</p>
+    <div class="tabla-scroll"><table class="tabla-consumo"><tr><th>Fecha</th><th>Qué</th><th>Modelo</th><th>Razon.</th><th>Entrada</th><th>Salida</th><th>Coste</th><th>Seg.</th></tr>
+    ${consumo.slice(0, 40).map((x) => `<tr><td>${new Date(x.fecha).toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' })}</td><td>${esc(x.accion)}</td><td>${esc(x.modelo || '')}</td><td>${esc(x.esfuerzo || '')}</td>
+      <td>${(x.tokens && x.tokens.entrada || 0).toLocaleString('es-ES')}</td><td>${(x.tokens && x.tokens.salida || 0).toLocaleString('es-ES')}</td><td>${costeTxt(x.coste || 0)}</td><td>${x.segundos || ''}</td></tr>`).join('') || '<tr><td colspan="8">Todavía no hay datos.</td></tr>'}</table></div>
+    <p class="error" id="mErr"></p>
+    <div class="acciones"><button class="btn sec" id="mNo">Cerrar</button><button class="btn" id="mSi">Guardar</button></div>`);
+  c.querySelector('#mNo').onclick = cerrarZonaPadres;
+  c.querySelector('#mSi').onclick = async () => { try { await api.ia.esfuerzo(c.querySelector('#qEsf').value); cerrarZonaPadres(); } catch (e) { c.querySelector('#mErr').textContent = msgError(e); } };
+  c.querySelector('#qModelo').onclick = async () => {
+    try { const m = await api.ia.comprobarModelo(); c.querySelector('#qModeloRes').innerHTML = `Anthropic confirma: <b>${esc(m.nombre)}</b> (identificador <code>${esc(m.id)}</code>, publicado el ${new Date(m.creado).toLocaleDateString('es-ES')}).`; } catch (e) { c.querySelector('#qModeloRes').textContent = msgError(e); }
+  };
+  c.querySelector('#qComparar').onclick = () => compararCalidad();
+}
+
+async function compararCalidad() {
+  const fuentes = S.fuentes.filter((f) => !f.apagada && f.tipo !== 'material');
+  if (!fuentes.length) { alertaSimple('Comparar antes / después', 'Primero marca en el paso 1 los apuntes con los que quieres comparar (los mismos que usarías para un resumen).'); return; }
+  const pr = prefsExamen();
+  try {
+    const r = await conCarga('Haciendo el resumen con la versión anterior y con la nueva… (puede tardar unos minutos)', () => api.ia.comparar({ perfilId: S.perfil.id, fuentes, opciones: { materia: $('materia').value, indicaciones: $('indicaciones').value, infantil: pr.infantil } }));
+    await cargarMateriales(); S.acceso = await api.acceso.estado(); pintarSaldo();
+    const fila = (n, f) => `<tr><th>${n}</th><td>${f(r.antes)}</td><td>${f(r.despues)}</td></tr>`;
+    const ok = (x, f) => (x.ok ? f(x) : `<span class="error">${esc(x.error)}</span>`);
+    const c = modal(`<h2>🔬 Comparativa con los mismos apuntes</h2>
+      <p class="nota">Apuntes: ${r.fuentes.map(esc).join(', ')}. Se han buscado ${r.conceptos} conceptos de los apuntes (apartados, definiciones, términos y partes destacadas) en cada resumen.</p>
+      <table class="tabla-consumo"><tr><th></th><th>Antes (v0.7)</th><th>Ahora (v0.8)</th></tr>
+      ${fila('Modelo', (x) => ok(x, (y) => esc(y.medicion.modelo)))}
+      ${fila('Razonamiento', (x) => ok(x, (y) => esc(y.medicion.esfuerzo)))}
+      ${fila('Conceptos cubiertos', (x) => ok(x, (y) => `<b>${y.cobertura.cubiertos} de ${y.cobertura.total} (${y.cobertura.porcentaje} %)</b>`))}
+      ${fila('Palabras', (x) => ok(x, (y) => y.palabras.toLocaleString('es-ES')))}
+      ${fila('Tokens entrada / salida', (x) => ok(x, (y) => `${y.tokens.entrada.toLocaleString('es-ES')} / ${y.tokens.salida.toLocaleString('es-ES')}`))}
+      ${fila('Coste real', (x) => ok(x, (y) => costeTxt(y.coste)))}
+      ${fila('Tiempo', (x) => ok(x, (y) => `${y.medicion.segundos} s`))}
+      ${fila('Conceptos que faltan', (x) => ok(x, (y) => (y.cobertura.faltan.length ? y.cobertura.faltan.slice(0, 25).map((f) => esc(f.texto)).join(', ') : '—')))}
+      </table>
+      <p class="nota">Los dos resúmenes se han guardado en «Mis materiales» para que los compares tú mismo. Esta comparación también queda guardada en el ordenador.</p>
+      <div class="acciones"><button class="btn" id="mNo">Cerrar</button></div>`);
+    c.querySelector('#mNo').onclick = cerrarZonaPadres;
+  } catch (e) { alertaSimple('No se pudo comparar', msgError(e)); }
 }
 
 // ======================= PRINCIPAL =======================
 async function entrarPerfil(p) {
   S.perfil = p; S.fuentes = []; S.material = null;
+  await api.perfilActivo(p.id);
   tema(p.tema);
   $('nombreAlumno').textContent = `${p.tema === 'infantil' ? '¡Hola, ' + p.nombre + '! 👋' : p.nombre} · ${p.curso}`;
   actualizarModo();
+  pintarSaldo();
+  pintarPrefs();
+  elegirPestana(S.pestana || (() => { try { return localStorage.getItem("pestana"); } catch (_) { return null; } })() || "resumen");
+  $('ultimoCoste').hidden = true;
   pintarFuentes();
   await cargarMateriales();
   verMaterial(null);
@@ -177,9 +464,16 @@ function actualizarModo() {
   const muestra = S.acceso && S.acceso.muestra && !S.acceso.desbloqueado;
   $('modoMuestraTag').hidden = !muestra;
   $('notaMuestra').hidden = !muestra;
-  if (muestra) $('notaMuestra').textContent = `Modo muestra: solo resumen y esquema, ${S.acceso.usosMuestra} de ${S.acceso.limiteMuestra} usos hoy.`;
-  document.querySelectorAll('.tipo').forEach((b) => { b.disabled = muestra && !S.acceso.tiposMuestra.includes(b.dataset.tipo); });
+  if (muestra) $('notaMuestra').textContent = `Modo muestra: solo un trozo del resumen o del esquema, con marca de agua. No se puede descargar, enviar ni hacer ejercicios. Usos con IA hoy: ${S.acceso.usosMuestra} de ${S.acceso.limiteMuestra}.`;
+  document.querySelectorAll('#pestanas .pestana').forEach((b) => {
+    b.disabled = muestra && !S.acceso.tiposMuestra.includes(b.dataset.pestana);
+    b.title = b.disabled ? 'No disponible en el modo muestra' : '';
+  });
+  if (S.pestana) elegirPestana(muestra && !S.acceso.tiposMuestra.includes(S.pestana) ? 'resumen' : S.pestana);
   $('btnExamenOnline').disabled = muestra;
+  // Modo muestra: no se puede sacar ningún documento de la app.
+  ['btnPDF', 'btnWord', 'btnBajar', 'btnEnviar'].forEach((id) => { $(id).hidden = muestra; });
+  document.querySelectorAll('.solo-completo').forEach((el) => { el.hidden = muestra; });
 }
 
 $('btnCambiarAlumno').onclick = pantallaPerfiles;
@@ -192,38 +486,166 @@ $('btnArchivos').onclick = async () => {
   } catch (e) { $('genError').textContent = msgError(e); }
 };
 $('btnAula').onclick = () => api.abrirAulaVirtual();
-api.onFuente((f) => { S.fuentes.push(f); pintarFuentes(); });
+$('btnApuntes').onclick = abrirApuntes;
+
+const tamano = (b) => (b >= 1048576 ? `${(b / 1048576).toLocaleString('es-ES', { maximumFractionDigits: 1 })} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
+
+// Gestor de apuntes guardados: reutilizarlos o borrarlos.
+async function abrirApuntes() {
+  const r = await api.apuntes.list(S.perfil.id);
+  const ic = (a) => (!a.copia ? '📎' : a.tipo === 'captura-guardada' ? '🖼️' : '📄');
+  const estado = (a) => (!a.existe ? '<small style="color:#c0392b">ya no existe</small>' : !a.copia ? '<small>archivo de tu PC (no ocupa espacio aquí)</small>' : '');
+  const c = modal(`<h2>🗂 Mis apuntes guardados</h2>
+    <p class="nota">Son las páginas que has importado del Aula Virtual y los archivos que has usado. Sirven para volver a hacer resúmenes o exámenes sin importarlos otra vez. <b>Guardarlos no gasta saldo</b>; solo se gasta al pulsar Resumen, Esquema, Ejercicios o Examen.</p>
+    ${r.lista.length ? `<label><input type="checkbox" id="aTodos"> Seleccionar todos</label>
+    <ul class="tabla-apuntes">${r.lista.map((a, i) => `<li><input type="checkbox" data-i="${i}"> ${ic(a)}
+      <div class="nom"><b title="${esc(a.nombre)}">${esc(a.nombre)}</b><small>${new Date(a.fecha).toLocaleDateString('es-ES')} · ${a.materiales.length ? `usado en: ${esc(a.materiales.join(', '))}` : 'aún sin usar'}</small> ${estado(a)}</div>
+      <span class="tam">${a.copia && a.existe ? tamano(a.bytes) : '—'}</span>
+      ${a.existe ? `<button class="btn sec peq" data-abrir="${i}" title="Abrir con el visor de fotos o de PDF del ordenador">👁 Abrir</button>` : ''}</li>`).join('')}</ul>`
+    : '<p class="vacio" style="padding:20px">No hay apuntes guardados.</p>'}
+    <p class="nota">Espacio que ocupan las copias guardadas (todos los alumnos): <b>${tamano(r.totalCopias)}</b> · datos de la app: ${tamano(r.datos)}</p>
+    <label><input type="checkbox" id="aGuardar" ${r.guardarApuntes ? 'checked' : ''} ${S.acceso.desbloqueado ? '' : 'disabled'}> Guardar una copia de las páginas que importe a partir de ahora ${S.acceso.desbloqueado ? '' : '<small>(necesita la clave)</small>'}</label>
+    <p class="error" id="mErr"></p>
+    <div class="acciones"><button class="btn sec rojo" id="aBorrar" disabled>🗑 Borrar seleccionados</button>
+      <button class="btn sec solo-completo" id="aExportar" disabled title="Guarda los seleccionados en una carpeta (fotos en PNG, PDF, texto…)">📤 Exportar</button>
+      <button class="btn sec solo-completo" id="aJuntar" disabled title="Junta las fotos y textos seleccionados en un solo PDF">📑 Juntar en un PDF</button><span class="sep"></span>
+      <button class="btn sec" id="mNo">Cerrar</button><button class="btn" id="aUsar" disabled>Usar seleccionados</button></div>`);
+  const checks = [...c.querySelectorAll('input[data-i]')];
+  const elegidos = () => checks.filter((x) => x.checked).map((x) => r.lista[Number(x.dataset.i)]);
+  const refrescar = () => {
+    const sel = elegidos();
+    c.querySelector('#aBorrar').disabled = !sel.length;
+    c.querySelector('#aUsar').disabled = !sel.some((a) => a.existe);
+    c.querySelector('#aBorrar').textContent = sel.length ? `🗑 Borrar ${sel.length}` : '🗑 Borrar seleccionados';
+    c.querySelector('#aExportar').disabled = !sel.some((a) => a.existe);
+    c.querySelector('#aJuntar').disabled = !sel.some((a) => a.existe);
+  };
+  const muestra = S.acceso && S.acceso.muestra && !S.acceso.desbloqueado;
+  c.querySelectorAll('.solo-completo').forEach((el) => { el.hidden = muestra; });
+  c.querySelectorAll('[data-abrir]').forEach((b) => { b.onclick = async () => { try { await api.apuntes.abrir(r.lista[Number(b.dataset.abrir)].ruta); } catch (e) { c.querySelector('#mErr').textContent = msgError(e); } }; });
+  const exportar = async (juntar) => {
+    try {
+      const hechos = await conCarga(juntar ? 'Juntando en un PDF…' : 'Exportando…', () => api.apuntes.exportar({ rutas: elegidos().filter((a) => a.existe).map((a) => a.ruta), juntar }));
+      if (hechos) c.querySelector('#mErr').innerHTML = `<span style="color:#1b7a4b">✔ Guardado${hechos.length > 1 ? `s ${hechos.length} archivos` : ''}: ${esc(hechos.map((h) => h.split(/[\\/]/).pop()).join(', '))}</span>`;
+    } catch (e) { c.querySelector('#mErr').textContent = msgError(e); }
+  };
+  c.querySelector('#aExportar').onclick = () => exportar(false);
+  c.querySelector('#aJuntar').onclick = () => exportar(true);
+  checks.forEach((x) => { x.onchange = refrescar; });
+  if (c.querySelector('#aTodos')) c.querySelector('#aTodos').onchange = (e) => { checks.forEach((x) => { x.checked = e.target.checked; }); refrescar(); };
+  c.querySelector('#aGuardar').onchange = (e) => api.apuntes.guardarCopias(e.target.checked);
+  c.querySelector('#mNo').onclick = cerrarModal;
+  c.querySelector('#aUsar').onclick = async () => {
+    const nuevos = await api.apuntes.usar(elegidos().map((a) => a.ruta));
+    for (const f of nuevos) if (!S.fuentes.some((x) => x.ruta === f.ruta)) S.fuentes.push(f);
+    pintarFuentes(); cerrarModal();
+  };
+  c.querySelector('#aBorrar').onclick = async () => {
+    const sel = elegidos();
+    const copias = sel.filter((a) => a.copia).length;
+    const conf = modal(`<h2>¿Borrar ${sel.length} apunte${sel.length > 1 ? 's' : ''}?</h2>
+      <p>${copias ? `Se borrarán ${copias} copia${copias > 1 ? 's' : ''} guardada${copias > 1 ? 's' : ''}. ` : ''}Los archivos de tu PC no se tocan. Los resúmenes y exámenes ya hechos se conservan.</p>
+      <div class="acciones"><button class="btn sec" id="mNo">Cancelar</button><button class="btn" id="mSi">Sí, borrar</button></div>`);
+    conf.querySelector('#mNo').onclick = abrirApuntes;
+    conf.querySelector('#mSi').onclick = async () => {
+      await api.apuntes.borrar(sel.map((a) => a.ruta), S.perfil.id);
+      S.fuentes = S.fuentes.filter((f) => !sel.some((a) => a.ruta === f.ruta)); pintarFuentes();
+      abrirApuntes();
+    };
+  };
+}
+api.onFuente((f) => { if (!f.ruta || !S.fuentes.some((x) => x.ruta === f.ruta)) S.fuentes.push(f); pintarFuentes(); });
+
+function usarMaterialComoApunte(m) {
+  if (S.fuentes.some((f) => f.tipo === 'material' && f.materialId === m.id)) return;
+  S.fuentes.push({ tipo: 'material', materialId: m.id, nombre: `${Render.NOMBRES[m.tipo] || 'Material'}: ${m.datos.titulo}` });
+  pintarFuentes();
+}
+$('btnUsarMat').onclick = () => usarMaterialComoApunte(S.material);
 
 function pintarFuentes() {
-  $('listaFuentes').innerHTML = S.fuentes.map((f, i) => `<li>${f.miniatura ? `<img src="${f.miniatura}">` : iconoFuente(f)}
-    <span title="${esc(f.nombre)}">${esc(f.nombre)}</span><button data-quitar="${i}" title="Quitar">✖</button></li>`).join('');
+  $('listaFuentes').innerHTML = S.fuentes.map((f, i) => `<li class="${f.apagada ? 'apagada' : ''}"><input type="checkbox" data-usar="${i}" ${f.apagada ? '' : 'checked'} title="Usar este apunte">
+    ${f.miniatura ? `<img src="${f.miniatura}">` : iconoFuente(f)}
+    <span title="${esc(f.nombre)}">${esc(f.nombre)}</span><button data-quitar="${i}" title="Quitar de la lista">✖</button></li>`).join('');
   $('sinFuentes').hidden = S.fuentes.length > 0;
+  $('notaFuentes').hidden = S.fuentes.length < 2;
+  $('listaFuentes').querySelectorAll('[data-usar]').forEach((c) => { c.onchange = () => { S.fuentes[Number(c.dataset.usar)].apagada = !c.checked; pintarFuentes(); }; });
   $('listaFuentes').querySelectorAll('[data-quitar]').forEach((b) => { b.onclick = () => { S.fuentes.splice(Number(b.dataset.quitar), 1); pintarFuentes(); }; });
 }
 function iconoFuente(f) {
-  if (f.tipo === 'texto') return '📄';
+  if (f.tipo === 'material') return '📚';
+  if (f.tipo === 'texto' || f.tipo === 'texto-guardado') return '📄';
+  if (f.tipo === 'captura-guardada') return '🖼️';
   const n = f.nombre.toLowerCase();
-  return n.endsWith('.pdf') ? '📕' : n.endsWith('.docx') ? '📘' : '🖼️';
+  return n.endsWith('.pdf') ? '📕' : n.endsWith('.docx') ? '📘' : n.endsWith('.txt') ? '📄' : '🖼️';
 }
 
-document.querySelectorAll('.tipo').forEach((b) => {
+// ---------- Pestañas: cada acción con sus propias opciones ----------
+const PESTANAS = {
+  resumen: { boton: '📘 Hacer el resumen', nota: 'Un resumen completo del tema, con lo más importante destacado.', infantil: true, preg: false },
+  esquema: { boton: '🧭 Hacer el esquema', nota: 'Las ideas principales del tema organizadas en un esquema.', infantil: true, preg: false },
+  ejercicios: { boton: '🎯 Empezar los ejercicios', nota: 'Ejercicios para hacer en el ordenador, con corrección al momento. También se guardan para imprimir.', infantil: false, preg: true, online: true },
+  examen: { boton: '📝 Hacer el examen', nota: 'Un examen para imprimir (con o sin soluciones) o para hacer en el ordenador.', infantil: false, preg: true },
+};
+function elegirPestana(t) {
+  if (!PESTANAS[t]) t = 'resumen';
+  S.pestana = t;
+  const P = PESTANAS[t];
+  document.querySelectorAll('#pestanas .pestana').forEach((b) => { b.classList.toggle('activa', b.dataset.pestana === t); b.setAttribute('aria-selected', b.dataset.pestana === t); });
+  $('pestanaNota').textContent = P.nota;
+  $('filaInfantil').hidden = !P.infantil;
+  $('opcionesPreg').hidden = !P.preg;
+  $('filaDesordenar').hidden = !P.online;
+  $('btnGenerar').dataset.tipo = t;
+  $('btnGenerar').textContent = P.boton;
+  $('btnGenerar').disabled = !!document.querySelector(`#pestanas .pestana[data-pestana=${t}]`).disabled;
+  try { localStorage.setItem('pestana', t); } catch (_) {}
+}
+document.querySelectorAll('#pestanas .pestana').forEach((b) => { b.onclick = () => elegirPestana(b.dataset.pestana); });
+
+[$('btnGenerar')].forEach((b) => {
   b.onclick = async () => {
     $('genError').textContent = '';
-    if (!S.fuentes.length) { $('genError').textContent = 'Primero añade tus apuntes (paso 1).'; return; }
+    if (!S.fuentes.some((f) => !f.apagada) && S.material) {
+      // Sin apuntes en la lista: se usa el material que está abierto a la derecha.
+      usarMaterialComoApunte(S.material);
+      S.fuentes.forEach((f) => { if (f.tipo === 'material' && f.materialId === S.material.id) f.apagada = false; });
+      pintarFuentes();
+    }
+    const usadas = S.fuentes.filter((f) => !f.apagada);
+    if (!usadas.length) { $('genError').textContent = S.fuentes.length ? 'Marca ✔ al menos un apunte de la lista.' : 'Primero añade tus apuntes (paso 1) o abre un material de «Mis materiales».'; return; }
     const tipo = b.dataset.tipo;
-    $('cargandoTexto').textContent = { resumen: 'Preparando tu resumen…', esquema: 'Haciendo el esquema…', ejercicios: 'Inventando ejercicios…', examen: 'Preparando el examen…' }[tipo];
+    $('cargandoTexto').textContent = { resumen: 'Preparando tu resumen…', esquema: 'Haciendo el esquema…', ejercicios: 'Inventando ejercicios…', examen: 'Preparando el examen…' }[tipo]
+      + (prefsExamen().motor === 'local' && usadas.some((f) => f.tipo === 'captura' || f.tipo === 'captura-guardada' || /\.(jpe?g|png|webp)$/i.test(f.nombre)) ? ' (leyendo las fotos, tarda un poco)' : '');
     $('cargando').hidden = false;
     try {
       const mat = await api.generar({
         perfilId: S.perfil.id, tipo,
-        fuentes: S.fuentes.map(({ miniatura, ...f }) => f),
-        opciones: { materia: $('materia').value, indicaciones: $('indicaciones').value.trim() },
+        fuentes: usadas.map(({ miniatura, apagada, ...f }) => f),
+        opciones: {
+          motor: prefsExamen().motor,
+          infantil: PESTANAS[tipo] && PESTANAS[tipo].infantil ? $('optInfantil').checked : false,
+          juegos: tipo === 'ejercicios' || tipo === 'examen' ? $('optJuegos').checked : false,
+          materia: $('materia').value, indicaciones: $('indicaciones').value.trim(),
+          ...(tipo === 'ejercicios' || tipo === 'examen' ? { numPreguntas: Number($('numPreg').value), dificultad: $('dificultad').value, tiposPregunta: $('tiposPreg').value } : {}),
+        },
       });
-      S.acceso = await api.acceso.estado(); actualizarModo();
+      S.acceso = await api.acceso.estado(); actualizarModo(); pintarSaldo();
+      if (mat.motor === 'local') {
+        $('ultimoCoste').hidden = false; $('ultimoCoste').textContent = 'Hecho sin IA: gratis.';
+      } else if (mat.coste != null) {
+        $('ultimoCoste').hidden = false;
+        $('ultimoCoste').textContent = `Esto ha costado aprox. ${costeTxt(mat.coste)}${S.acceso.saldo.recargado > 0 ? `. Quedan unos ${dolares(Math.max(0, S.acceso.saldo.restante))}.` : '.'}`;
+      }
       await cargarMateriales();
       verMaterial(mat);
       Sonidos.campana();
-    } catch (e) { $('genError').textContent = msgError(e); } finally { $('cargando').hidden = true; }
+      // Ejercicios online: se empiezan directamente en el ordenador.
+      if (tipo === 'ejercicios' && (mat.datos.preguntas || []).length && !(S.acceso.muestra && !S.acceso.desbloqueado)) empezarQuiz(mat.datos.preguntas, $('optDesordenar').checked);
+    } catch (e) {
+      $('genError').textContent = msgError(e);
+      S.acceso = await api.acceso.estado(); pintarSaldo();
+    } finally { $('cargando').hidden = true; }
   };
 });
 
@@ -232,12 +654,17 @@ async function cargarMateriales() {
   const ic = { resumen: '📘', esquema: '🧭', ejercicios: '✏️', examen: '📝' };
   $('listaMateriales').innerHTML = S.materiales.length ? S.materiales.map((m) => {
     const ult = (m.resultados || []).slice(-1)[0];
-    return `<li data-id="${m.id}" class="${S.material && S.material.id === m.id ? 'activo' : ''}">${ic[m.tipo] || '📄'} ${esc(m.datos.titulo)}
-      <small>${Render.NOMBRES[m.tipo] || ''} · ${esc(m.materia || m.datos.materia || '')} · ${new Date(m.creado).toLocaleDateString('es-ES')}${ult ? ` · última nota ${ult.nota}` : ''}</small></li>`;
+    return `<li data-id="${m.id}" class="${S.material && S.material.id === m.id ? 'activo' : ''}"><span>${ic[m.tipo] || '📄'}</span><div class="info-mat">${esc(m.datos.titulo)}
+      <small>${m.online ? 'Examen online' : Render.NOMBRES[m.tipo] || ''}${m.config && m.config.numPreguntas ? ` (${m.datos.preguntas.length} preg., ${{ facil: 'fácil', normal: 'normal', dificil: 'difícil' }[m.config.dificultad] || 'normal'})` : ''} · ${esc(m.materia || m.datos.materia || '')} · ${new Date(m.creado).toLocaleDateString('es-ES')}${ult ? ` · última nota ${ult.nota}` : ''}${m.motor === 'local' ? ' · <span class="tag-local">sin IA</span>' : m.coste != null ? ` · ${costeTxt(m.coste)}` : ''}</small></div>
+      <button class="x" data-quitar-mat="${m.id}" title="Quitar de la lista">✖</button></li>`;
   }).join('') : '<li class="nota">Aún no hay materiales.</li>';
   $('listaMateriales').querySelectorAll('li[data-id]').forEach((li) => {
-    li.onclick = () => verMaterial(S.materiales.find((m) => m.id === li.dataset.id));
+    li.onclick = (ev) => {
+      if (ev.target.dataset.quitarMat) return confirmarBorrarMateriales([ev.target.dataset.quitarMat]);
+      verMaterial(S.materiales.find((m) => m.id === li.dataset.id));
+    };
   });
+  $('btnVaciarMat').hidden = !S.materiales.length;
 }
 
 function verMaterial(m) {
@@ -245,9 +672,11 @@ function verMaterial(m) {
   $('visorVacio').hidden = !!m; $('visorLleno').hidden = !m;
   document.querySelectorAll('#listaMateriales li').forEach((li) => li.classList.toggle('activo', !!m && li.dataset.id === m.id));
   if (!m) return;
-  $('contenido').innerHTML = Render.materialHTML(m, { alumno: S.perfil.nombre });
+  $('contenido').innerHTML = Render.materialHTML(m, { alumno: S.perfil.nombre, importante: true });
   $('contenido').scrollTop = 0;
   const hayPreg = (m.datos.preguntas || []).length > 0;
+  const muestra = S.acceso && S.acceso.muestra && !S.acceso.desbloqueado;
+  $('btnMejorar').hidden = muestra || !(m.tipo === 'resumen' || m.tipo === 'esquema') || m.motor === 'local';
   $('btnExamenOnline').hidden = !hayPreg;
   $('expSol').parentElement.hidden = !hayPreg;
 }
@@ -258,16 +687,69 @@ async function exportar(formato) {
   } catch (e) { alertaSimple('No se pudo exportar', msgError(e)); }
 }
 $('btnPDF').onclick = () => exportar('pdf');
+$('btnMejorar').onclick = () => abrirMejorar();
+$('btnBajar').onclick = () => abrirEnviar('bajar');
+$('btnEnviar').onclick = () => abrirEnviar('correo');
+$('relojDescanso').onclick = () => abrirDescansos();
 $('btnWord').onclick = () => exportar('docx');
-$('btnBorrarMat').onclick = () => {
-  const c = modal(`<h2>¿Borrar “${esc(S.material.datos.titulo)}”?</h2><div class="acciones"><button class="btn sec" id="mNo">No</button><button class="btn" id="mSi">Sí, borrar</button></div>`);
+$('btnBorrarMat').onclick = () => confirmarBorrarMateriales([S.material.id]);
+$('btnVaciarMat').onclick = () => confirmarBorrarMateriales(S.materiales.map((m) => m.id));
+
+function confirmarBorrarMateriales(ids) {
+  const uno = ids.length === 1 ? S.materiales.find((m) => m.id === ids[0]) : null;
+  const c = modal(`<h2>${uno ? `¿Quitar «${esc(uno.datos.titulo)}»?` : `¿Vaciar la lista? (${ids.length} materiales)`}</h2>
+    <p>${uno ? 'Se borra este resumen, esquema o examen.' : 'Se borran todos los resúmenes, esquemas y exámenes de este alumno.'} Tus apuntes de «Elegir de mis apuntes» <b>no</b> se borran, así que puedes volver a crearlos.</p>
+    <div class="acciones"><button class="btn sec" id="mNo">Cancelar</button><button class="btn" id="mSi">Sí, quitar</button></div>`);
   c.querySelector('#mNo').onclick = cerrarModal;
-  c.querySelector('#mSi').onclick = async () => { await api.materiales.borrar(S.material.id); cerrarModal(); await cargarMateriales(); verMaterial(null); };
-};
+  c.querySelector('#mSi').onclick = async () => {
+    await api.materiales.borrarVarios(ids);
+    S.fuentes = S.fuentes.filter((f) => !(f.tipo === 'material' && ids.includes(f.materialId))); pintarFuentes();
+    cerrarModal();
+    if (S.material && ids.includes(S.material.id)) verMaterial(null);
+    await cargarMateriales();
+  };
+}
+async function conCarga(texto, fn) {
+  const modalVisible = !$('modal').hidden;
+  $('cargandoTexto').textContent = texto; $('modal').hidden = true; $('cargando').hidden = false;
+  try { return await fn(); } finally { $('cargando').hidden = true; if (modalVisible && $('modalCaja').innerHTML) $('modal').hidden = false; }
+}
+
 function alertaSimple(titulo, texto) {
   const c = modal(`<h2>${esc(titulo)}</h2><p>${esc(texto)}</p><div class="acciones"><button class="btn" id="mSi">Vale</button></div>`);
   c.querySelector('#mSi').onclick = cerrarModal;
 }
+
+// ======================= PREFERENCIAS DE EXAMEN =======================
+const PREF_DEF = { numPreguntas: 10, dificultad: 'normal', tiposPregunta: 'mezcla' };
+function prefsExamen() {
+  const peque = S.perfil && S.perfil.tema === 'infantil';
+  // «Explicación fácil para niños» ya no viene marcada: es una opción.
+  const def = { ...PREF_DEF, motor: S.acceso && S.acceso.hayApiKey ? 'ia' : 'local', infantil: false, juegos: peque };
+  try { return { ...def, ...JSON.parse(localStorage.getItem('examen:' + S.perfil.id) || '{}') }; } catch (_) { return def; }
+}
+const NOTA_MOTOR = {
+  ia: 'La IA analiza a fondo los apuntes (también dibujos y tablas) y lo adapta a la edad. Gasta un poco de saldo.',
+  local: 'Gratis y sin Internet. Saca las frases importantes y hace preguntas de huecos, test y verdadero/falso. Más sencillo que con IA.',
+};
+function pintarMotor() {
+  const m = prefsExamen().motor;
+  document.querySelectorAll('#motor button').forEach((b) => b.classList.toggle('activo', b.dataset.motor === m));
+  $('motorNota').textContent = NOTA_MOTOR[m];
+}
+document.querySelectorAll('#motor button').forEach((b) => { b.onclick = () => { guardarPrefs({ motor: b.dataset.motor }); pintarMotor(); }; });
+function guardarPrefs(p) { localStorage.setItem('examen:' + S.perfil.id, JSON.stringify({ ...prefsExamen(), ...p })); }
+function pintarPrefs() {
+  const p = prefsExamen();
+  $('numPreg').value = String(p.numPreguntas); $('dificultad').value = p.dificultad; $('tiposPreg').value = p.tiposPregunta || 'mezcla';
+  $('optInfantil').checked = !!p.infantil; $('optJuegos').checked = !!p.juegos;
+  pintarMotor();
+}
+$('numPreg').onchange = () => guardarPrefs({ numPreguntas: Number($('numPreg').value) });
+$('dificultad').onchange = () => guardarPrefs({ dificultad: $('dificultad').value });
+$('tiposPreg').onchange = () => guardarPrefs({ tiposPregunta: $('tiposPreg').value });
+$('optInfantil').onchange = () => guardarPrefs({ infantil: $('optInfantil').checked });
+$('optJuegos').onchange = () => guardarPrefs({ juegos: $('optJuegos').checked });
 
 // ======================= DESCANSOS =======================
 function iniciarDescanso() {
@@ -317,22 +799,96 @@ function esCorrecta(p, resp) {
   return !Number.isNaN(num(r)) && validas.some((v) => !Number.isNaN(num(v)) && Math.abs(num(v) - num(r)) < 1e-9);
 }
 
-$('btnExamenOnline').onclick = () => {
-  Q.preguntas = S.material.datos.preguntas.slice();
+function empezarQuiz(preguntas, desordenar) {
+  Q.preguntas = preguntas.slice();
+  if (desordenar) Q.preguntas.sort(() => Math.random() - 0.5);
   Q.i = 0; Q.puntos = 0; Q.detalle = [];
   mostrar('quiz');
   pintarPregunta();
+}
+
+// Configuración del examen online antes de empezar.
+$('btnExamenOnline').onclick = () => {
+  const m = S.material;
+  const existentes = (m.datos.preguntas || []).length;
+  const p = prefsExamen();
+  const sel = (id, ops, v) => `<select id="${id}">${ops.map(([k, t]) => `<option value="${k}" ${String(k) === String(v) ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
+  const sinSaldo = S.acceso.saldo && S.acceso.saldo.recargado > 0 && S.acceso.saldo.restante <= 0;
+  const c = modal(`<h2>🎯 Configurar el examen</h2>
+    <p>Tema: <b>${esc(m.datos.titulo)}</b></p>
+    <label><input type="radio" name="origen" value="nuevas" checked> Preguntas nuevas</label>
+    <label><input type="radio" name="origen" value="existentes" ${existentes ? '' : 'disabled'}> Usar las ${existentes} preguntas que ya tiene este material <small>(gratis)</small></label>
+    <div id="cfgNuevas" style="margin-top:10px">
+      <div class="motor" id="cMotor"><button data-motor="ia">🤖 Con IA <small>(aprox. 0,05–0,20 $)</small></button><button data-motor="local">🆓 Sin IA (gratis)</button></div>
+      <p class="nota" id="cMotorNota"></p>
+      <div class="fila">
+        <label style="flex:1">Nº de preguntas${sel('cNum', [5, 10, 15, 20, 25, 30].map((n) => [n, n]), p.numPreguntas)}</label>
+        <label style="flex:1">Dificultad${sel('cDif', [['facil', 'Fácil'], ['normal', 'Normal'], ['dificil', 'Difícil']], p.dificultad)}</label>
+        <label style="flex:1.4">Tipo de preguntas${sel('cTipos', [['mezcla', 'Mezcla'], ['test', 'Solo tipo test'], ['escribir', 'Solo escribir la respuesta'], ['juegos', 'Solo juegos']], p.tiposPregunta)}</label>
+      </div>
+      <label><input type="checkbox" id="cJuegos" ${p.juegos ? 'checked' : ''}> 🎲 Incluir juegos (unir, completar palabras, ordenar frases, sopa de letras)</label>
+      ${sinSaldo ? '<p class="aviso-saldo">Según la estimación no queda saldo; puede fallar.</p>' : ''}
+    </div>
+    <label><input type="checkbox" id="cDesordenar" checked> Desordenar las preguntas</label>
+    <p class="error" id="mErr"></p>
+    <div class="acciones"><button class="btn sec" id="mNo">Cancelar</button><button class="btn verde" id="mSi">¡Empezar!</button></div>`);
+  let motor = p.motor;
+  const pintaM = () => {
+    c.querySelectorAll('#cMotor button').forEach((b) => b.classList.toggle('activo', b.dataset.motor === motor));
+    c.querySelector('#cMotorNota').textContent = NOTA_MOTOR[motor];
+  };
+  c.querySelectorAll('#cMotor button').forEach((b) => { b.onclick = () => { motor = b.dataset.motor; pintaM(); }; });
+  pintaM();
+  const actualizar = () => { c.querySelector('#cfgNuevas').hidden = c.querySelector('input[name=origen]:checked').value !== 'nuevas'; };
+  c.querySelectorAll('input[name=origen]').forEach((r) => { r.onchange = actualizar; });
+  c.querySelector('#mNo').onclick = cerrarModal;
+  c.querySelector('#mSi').onclick = async () => {
+    const desordenar = c.querySelector('#cDesordenar').checked;
+    if (c.querySelector('input[name=origen]:checked').value === 'existentes') { cerrarModal(); empezarQuiz(m.datos.preguntas, desordenar); return; }
+    const cfg = { numPreguntas: Number(c.querySelector('#cNum').value), dificultad: c.querySelector('#cDif').value, tiposPregunta: c.querySelector('#cTipos').value, motor, juegos: c.querySelector('#cJuegos').checked };
+    guardarPrefs(cfg); pintarPrefs();
+    cerrarModal();
+    $('cargandoTexto').textContent = `Preparando ${cfg.numPreguntas} preguntas…`;
+    $('cargando').hidden = false;
+    try {
+      const nuevo = await api.examenOnline({ materialId: m.id, ...cfg });
+      S.acceso = await api.acceso.estado(); pintarSaldo();
+      await cargarMateriales();
+      verMaterial(nuevo);
+      empezarQuiz(nuevo.datos.preguntas, desordenar);
+    } catch (e) {
+      S.acceso = await api.acceso.estado(); pintarSaldo();
+      alertaSimple('No se pudo preparar el examen', msgError(e));
+    } finally { $('cargando').hidden = true; }
+  };
 };
 $('btnSalirQuiz').onclick = () => { speechSynthesis.cancel(); mostrar('principal'); };
 
 function pintarPregunta() {
-  Q.intento = 0;
+  Q.intento = 0; Q.terminada = false;
   const p = Q.preguntas[Q.i];
   $('quizProgreso').firstElementChild.style.width = `${(Q.i / Q.preguntas.length) * 100}%`;
   const caja = $('quizCaja');
   let cuerpo = '';
   if (p.tipo === 'opcion_multiple' || p.tipo === 'verdadero_falso') {
     cuerpo = p.opciones.map((o, j) => `<button class="opcion" data-op="${j}">${String.fromCharCode(65 + j)}) ${esc(o)}</button>`).join('');
+  } else if (p.tipo === 'unir' && p.pares && p.pares.length) {
+    const orden = p.ordenDerecha || p.pares.map((_, j) => j);
+    cuerpo = `<div class="juego-zona unir-zona" id="qUnir"><svg class="lineas-unir"></svg>
+      <div class="col-unir">${p.pares.map((par, j) => `<button class="pieza" data-l="${j}">${esc(par.izquierda)}</button>`).join('')}</div>
+      <div class="col-unir">${orden.map((o) => `<button class="pieza" data-r="${o}">${esc(p.pares[o].derecha)}</button>`).join('')}</div></div>
+      <button class="btn" id="qComprobarJuego" disabled>Comprobar</button>`;
+  } else if (p.tipo === 'sopa_letras' && p.cuadricula) {
+    cuerpo = `<div class="juego-zona sopa-zona"><table class="sopa" id="qSopa">${p.cuadricula.map((f, y) => `<tr>${[...f].map((c, x) => `<td data-y="${y}" data-x="${x}">${esc(c)}</td>`).join('')}</tr>`).join('')}</table>
+      <div><p class="nota">Pulsa la primera letra y luego la última de cada palabra.</p><ul class="sopa-lista" id="qSopaLista">${p.palabras.map((w) => `<li data-w="${esc(w)}">${esc(w)}</li>`).join('')}</ul>
+      <button class="btn sec" id="qRendirse">🏳️ Me rindo</button></div></div>`;
+  } else if (p.tipo === 'completar_palabra' && p.mascara) {
+    cuerpo = `<div class="mascara grande">${[...p.mascara].map((c) => (c === '_' ? '<span class="letra-hueco">?</span>' : `<span class="letra">${esc(c)}</span>`)).join('')}</div>
+      <input class="resp" id="qResp" placeholder="Escribe la palabra completa" autocomplete="off"><button class="btn" id="qComprobar">Comprobar</button>`;
+  } else if (p.tipo === 'ordenar_frase' && p.desordenadas) {
+    cuerpo = `<div class="juego-zona"><div class="frase-montada" id="qMontada"><span class="nota">Pulsa las palabras en orden…</span></div>
+      <div class="fichas-quiz" id="qFichas">${p.desordenadas.map((w, j) => `<button class="pieza" data-j="${j}">${esc(w)}</button>`).join('')}</div></div>
+      <button class="btn" id="qComprobarJuego" disabled>Comprobar</button>`;
   } else if (p.tipo === 'pronunciacion') {
     cuerpo = `<div class="frase-en">“${esc(p.enunciado)}”</div><p style="text-align:center" class="pista">${esc(p.pista || '')}</p>
       <div class="fila" style="justify-content:center"><button class="btn" id="qOir">🔊 Escuchar</button>
@@ -357,14 +913,18 @@ function pintarPregunta() {
     $('qResp').focus();
   }
   if (p.tipo === 'pronunciacion') prepararPronunciacion(p);
+  if (p.tipo === 'unir' && $('qUnir')) prepararUnir(p);
+  if (p.tipo === 'sopa_letras' && $('qSopa')) prepararSopa(p);
+  if (p.tipo === 'ordenar_frase' && $('qFichas')) prepararOrdenar(p);
   $('qPista').onclick = () => { $('qFeedback').innerHTML = `<div class="feedback info pista">💡 ${esc(p.pista)}</div>`; };
   $('qSiguiente').onclick = () => { Q.i += 1; if (Q.i < Q.preguntas.length) pintarPregunta(); else final(); };
 }
 
-function responder(p, resp, boton) {
+function responder(p, resp, boton, ganchos = {}) {
   const fb = $('qFeedback');
   Q.intento += 1;
-  if (esCorrecta(p, resp)) {
+  const ok = ganchos.ok !== undefined ? ganchos.ok : esCorrecta(p, resp);
+  if (ok) {
     Sonidos.acierto();
     const pts = Q.intento === 1 ? 1 : 0.5;
     Q.puntos += pts; Q.detalle.push({ ok: true, intento: Q.intento });
@@ -375,25 +935,122 @@ function responder(p, resp, boton) {
   } else if (Q.intento < 2) {
     Sonidos.fallo();
     if (boton) { boton.classList.add('mal'); boton.disabled = true; }
-    fb.innerHTML = `<div class="feedback mal">Casi… ¡Tienes una segunda oportunidad! 💪</div>${p.pista ? `<div class="feedback info pista">💡 ${esc(p.pista)}</div>` : ''}`;
+    fb.innerHTML = `<div class="feedback mal">${ganchos.textoFallo || 'Casi…'} ¡Tienes una segunda oportunidad! 💪</div>${p.pista ? `<div class="feedback info pista">💡 ${esc(p.pista)}</div>` : ''}`;
     if ($('qResp')) { $('qResp').select(); }
+    if (ganchos.fallo1) ganchos.fallo1();
   } else {
+    if (ganchos.fallo2) ganchos.fallo2();
     Sonidos.fallo();
     if (boton) boton.classList.add('mal');
     document.querySelectorAll('.opcion').forEach((b) => { if (p.opciones[Number(b.dataset.op)] === p.respuesta_correcta) b.classList.add('bien'); });
     Q.detalle.push({ ok: false });
-    fb.innerHTML = `<div class="feedback mal">La respuesta correcta es: <b>${esc(p.respuesta_correcta)}</b></div>
+    fb.innerHTML = `<div class="feedback mal">${ganchos.textoSolucion || `La respuesta correcta es: <b>${esc(p.respuesta_correcta)}</b>`}</div>
       <div class="feedback info"><b>¿Por qué?</b> ${esc(p.explicacion || '')}</div>`;
     terminarPregunta();
   }
 }
 function terminarPregunta() {
-  document.querySelectorAll('.opcion').forEach((b) => { b.disabled = true; });
+  document.querySelectorAll('.opcion, .juego-zona button').forEach((b) => { b.disabled = true; });
   if ($('qComprobar')) { $('qComprobar').disabled = true; $('qResp').disabled = true; }
   $('qPista').hidden = true;
   $('qSiguiente').hidden = false;
   $('qSiguiente').textContent = Q.i + 1 < Q.preguntas.length ? 'Siguiente ➜' : 'Ver mi nota 🏁';
   $('qSiguiente').focus();
+}
+
+// ---- Juegos ----
+const COLORES = ['#e6194b', '#3cb44b', '#4363d8', '#f58231', '#911eb4', '#008080', '#9a6324'];
+
+function prepararUnir(p) {
+  const zona = $('qUnir'); const svg = zona.querySelector('svg');
+  const uniones = new Map(); // izquierda -> derecha (índice original)
+  let sel = null;
+  const btnL = (j) => zona.querySelector(`[data-l="${j}"]`);
+  const btnR = (o) => zona.querySelector(`[data-r="${o}"]`);
+  const dibujar = (estado = {}) => {
+    const caja = zona.getBoundingClientRect();
+    svg.setAttribute('width', caja.width); svg.setAttribute('height', caja.height);
+    svg.innerHTML = [...uniones.entries()].map(([l, r], k) => {
+      const a = btnL(l).getBoundingClientRect(); const b = btnR(r).getBoundingClientRect();
+      const color = estado[l] === true ? '#1b9a5b' : estado[l] === false ? '#c0392b' : COLORES[l % COLORES.length];
+      return `<line x1="${a.right - caja.left}" y1="${a.top + a.height / 2 - caja.top}" x2="${b.left - caja.left}" y2="${b.top + b.height / 2 - caja.top}" stroke="${color}" stroke-width="4" stroke-linecap="round"/>`;
+    }).join('');
+    zona.querySelectorAll('.pieza').forEach((b) => b.classList.remove('elegida', 'unida'));
+    uniones.forEach((r, l) => { btnL(l).classList.add('unida'); btnR(r).classList.add('unida'); });
+    if (sel !== null) btnL(sel).classList.add('elegida');
+    $('qComprobarJuego').disabled = uniones.size !== p.pares.length;
+  };
+  zona.querySelectorAll('[data-l]').forEach((b) => { b.onclick = () => { const j = Number(b.dataset.l); if (uniones.has(j)) uniones.delete(j); sel = j; dibujar(); }; });
+  zona.querySelectorAll('[data-r]').forEach((b) => {
+    b.onclick = () => {
+      if (sel === null) return;
+      const o = Number(b.dataset.r);
+      for (const [l, r] of uniones) if (r === o) uniones.delete(l);
+      uniones.set(sel, o); sel = null; dibujar();
+    };
+  });
+  window.addEventListener('resize', () => dibujar(), { once: true });
+  dibujar();
+  $('qComprobarJuego').onclick = () => {
+    const estado = {}; let bien = 0;
+    uniones.forEach((r, l) => { estado[l] = r === l; if (r === l) bien++; });
+    const ok = bien === p.pares.length;
+    responder(p, null, null, {
+      ok,
+      textoFallo: `Has unido bien ${bien} de ${p.pares.length}.`,
+      fallo1: () => { dibujar(estado); setTimeout(() => { uniones.forEach((r, l) => { if (r !== l) uniones.delete(l); }); dibujar(); }, 1300); },
+      fallo2: () => { uniones.clear(); p.pares.forEach((_, j) => uniones.set(j, j)); const e = {}; p.pares.forEach((_, j) => { e[j] = true; }); dibujar(e); },
+      textoSolucion: 'Así quedan bien unidas 👆',
+    });
+    if (ok) dibujar(estado);
+  };
+}
+
+function prepararOrdenar(p) {
+  const montada = []; const fichas = $('qFichas'); const zona = $('qMontada');
+  const pintar = () => {
+    zona.innerHTML = montada.length ? montada.map((j, k) => `<button class="pieza puesta" data-k="${k}">${esc(p.desordenadas[j])}</button>`).join('') : '<span class="nota">Pulsa las palabras en orden…</span>';
+    fichas.querySelectorAll('[data-j]').forEach((b) => { b.hidden = montada.includes(Number(b.dataset.j)); });
+    zona.querySelectorAll('[data-k]').forEach((b) => { b.onclick = () => { montada.splice(Number(b.dataset.k), 1); pintar(); }; });
+    $('qComprobarJuego').disabled = montada.length !== p.desordenadas.length;
+  };
+  fichas.querySelectorAll('[data-j]').forEach((b) => { b.onclick = () => { montada.push(Number(b.dataset.j)); pintar(); }; });
+  $('qComprobarJuego').onclick = () => {
+    const frase = montada.map((j) => p.desordenadas[j]).join(' ');
+    responder(p, frase, null, {
+      textoFallo: 'El orden no es correcto.',
+      fallo1: () => { montada.length = 0; pintar(); },
+      textoSolucion: `La frase es: <b>${esc(p.respuesta_correcta)}</b>`,
+    });
+  };
+}
+
+function prepararSopa(p) {
+  const tabla = $('qSopa'); let inicio = null; const encontradas = new Set();
+  const celda = (y, x) => tabla.querySelector(`td[data-y="${y}"][data-x="${x}"]`);
+  const marcar = (u, clase) => { for (let i = 0; i < u.palabra.length; i++) { const c = celda(u.y + u.dy * i, u.x + u.dx * i); if (c) c.classList.add(clase); } };
+  tabla.querySelectorAll('td').forEach((td) => {
+    td.onclick = () => {
+      if (Q.terminada) return;
+      const y = Number(td.dataset.y); const x = Number(td.dataset.x);
+      if (!inicio) { inicio = { y, x }; td.classList.add('inicio'); return; }
+      celda(inicio.y, inicio.x).classList.remove('inicio');
+      const u = p.ubicaciones.find((v) => !encontradas.has(v.palabra) && (
+        (v.y === inicio.y && v.x === inicio.x && v.y + v.dy * (v.palabra.length - 1) === y && v.x + v.dx * (v.palabra.length - 1) === x)
+        || (v.y === y && v.x === x && v.y + v.dy * (v.palabra.length - 1) === inicio.y && v.x + v.dx * (v.palabra.length - 1) === inicio.x)));
+      inicio = null;
+      if (u) {
+        encontradas.add(u.palabra); marcar(u, 'hallada'); Sonidos.acierto();
+        const li = $('qSopaLista').querySelector(`[data-w="${CSS.escape(u.palabra)}"]`); if (li) li.classList.add('tachada');
+        if (encontradas.size === p.ubicaciones.length) { Q.terminada = true; Q.intento = 0; responder(p, null, null, { ok: true }); }
+      } else { Sonidos.fallo(); }
+    };
+  });
+  $('qRendirse').onclick = () => {
+    Q.terminada = true; Q.intento = 1;
+    p.ubicaciones.filter((u) => !encontradas.has(u.palabra)).forEach((u) => marcar(u, 'solucion'));
+    responder(p, null, null, { ok: false, textoSolucion: `Te faltaban ${p.ubicaciones.length - encontradas.size} palabras: están marcadas en naranja.` });
+  };
 }
 
 // ---- Pronunciación (inglés) ----
@@ -469,7 +1126,7 @@ async function final() {
     ${premio ? `<div class="premio">🎁 ¡Has conseguido un premio!<br><b>${esc(premio.premio)}</b><br><small>Enséñaselo a tus padres.</small></div>`
     : sig ? `<div class="premio">🎯 Con un <b>${sig.minimo}</b> conseguirías: <b>${esc(sig.premio)}</b>. ¡Inténtalo otra vez!</div>` : ''}
     <div class="botones" style="justify-content:center"><button class="btn sec" id="qRepetir">🔁 Repetir</button><button class="btn" id="qVolver">Volver</button></div></div>`;
-  $('qRepetir').onclick = () => $('btnExamenOnline').click();
+  $('qRepetir').onclick = () => empezarQuiz(Q.preguntas, true);
   $('qVolver').onclick = async () => { await cargarMateriales(); mostrar('principal'); };
 }
 

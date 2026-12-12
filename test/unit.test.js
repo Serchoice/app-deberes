@@ -36,8 +36,309 @@ test('limpiar corrige opción correcta', () => {
   assert.equal(d.preguntas[0].respuesta_correcta, 'Árbol');
   assert.match(peticion('ejercicios', {}, { materia: 'Inglés' }), /pronunciacion/);
 });
-test('exporta Word', async () => {
+test('exporta Word (con juegos)', async () => {
+  const { prepararJuegos } = require('../src/juegos');
+  fx.datos.preguntas = fx.datos.preguntas.concat(prepararJuegos([{ tipo: 'sopa_letras', enunciado: 'Busca', palabras: ['sol', 'agua', 'viento'] }, { tipo: 'unir', enunciado: 'Une', pares: [{ izquierda: 'a', derecha: '1' }, { izquierda: 'b', derecha: '2' }, { izquierda: 'c', derecha: '3' }] }]));
   const f = path.join(os.tmpdir(), 'x.docx');
   await exportarDOCX(fx, { color: true, conSoluciones: true, alumno: 'Lucía' }, f);
   assert.ok(fs.statSync(f).size > 3000);
+});
+test('coste y saldo', () => {
+  const { costeDeUso } = require('../src/ai');
+  // 20.000 tokens de entrada y 3.000 de salida en Opus 5.5: 0,08 + 0,06 = 0,14 $
+  assert.equal(costeDeUso({ input_tokens: 20000, output_tokens: 3000 }, 'claude-opus-5-5'), 0.14);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'st'));
+  const s = new Store(dir);
+  s.anotarGasto(0.5);
+  assert.equal(s.fijarSaldo('5', '1').restante, 5);
+  s.anotarGasto(0.14);
+  assert.equal(s.getSaldo().restante, 4.86);
+  assert.equal(s.sumarRecarga('10').restante, 14.86);
+  assert.equal(s.fijarSaldo(null, '2').restante, 14.86);
+  assert.equal(new Store(dir).getSaldo().aviso, 2);
+});
+test('peticion respeta nº de preguntas, dificultad y tipos', () => {
+  const { peticion, numPreguntas } = require('../src/ai');
+  const t = peticion('examen', {}, { numPreguntas: 20, dificultad: 'dificil', tiposPregunta: 'test', online: true });
+  assert.match(t, /EXACTAMENTE 20 preguntas/);
+  assert.match(t, /DIFÍCIL/);
+  assert.match(t, /SOLO preguntas de tipo "opcion_multiple"/);
+  assert.equal(numPreguntas(100), 30);
+  assert.equal(numPreguntas(undefined), 0);
+  assert.doesNotMatch(peticion('resumen', {}, { numPreguntas: 20 }), /EXACTAMENTE/);
+});
+test('modo sin IA: resumen, esquema y examen', () => {
+  const { generarLocal } = require('../src/local');
+  const texto = fs.readFileSync(path.join(__dirname, 'texto-ejemplo.txt'), 'utf8');
+  const textos = [{ nombre: 'energia.txt', texto }];
+  const perfil = { edad: 10, curso: '5º de Primaria' };
+  const r = generarLocal({ textos, tipo: 'resumen', perfil, opciones: { semilla: 7 } });
+  assert.ok(r.secciones.length >= 3, 'secciones');
+  assert.ok(r.vocabulario.some((v) => /energ/i.test(v.termino)), 'vocabulario');
+  const e = generarLocal({ textos, tipo: 'esquema', perfil, opciones: { semilla: 7 } });
+  assert.ok(e.esquema.length >= 3);
+  for (const [tp, dif] of [['mezcla', 'normal'], ['test', 'facil'], ['escribir', 'dificil']]) {
+    const x = generarLocal({ textos, tipo: 'examen', perfil, opciones: { numPreguntas: 12, dificultad: dif, tiposPregunta: tp, semilla: 3 } });
+    assert.equal(x.preguntas.length, 12, `${tp}: nº preguntas`);
+    for (const q of x.preguntas) {
+      assert.ok(q.enunciado && q.respuesta_correcta, 'pregunta completa');
+      if (q.tipo === 'opcion_multiple') assert.ok(q.opciones.includes(q.respuesta_correcta));
+      if (tp === 'test') assert.ok(['opcion_multiple', 'verdadero_falso'].includes(q.tipo));
+      if (tp === 'escribir') assert.ok(['rellenar_hueco', 'respuesta_corta'].includes(q.tipo));
+    }
+  }
+});
+test('lee texto de un PDF sin IA', async () => {
+  const { textoPDF } = require('../src/leer');
+  // PDF mínimo con el texto "Hola fracciones"
+  const pdf = Buffer.from('JVBERi0xLjQKMSAwIG9iajw8L1R5cGUvQ2F0YWxvZy9QYWdlcyAyIDAgUj4+ZW5kb2JqCjIgMCBvYmo8PC9UeXBlL1BhZ2VzL0tpZHNbMyAwIFJdL0NvdW50IDE+PmVuZG9iagozIDAgb2JqPDwvVHlwZS9QYWdlL1BhcmVudCAyIDAgUi9NZWRpYUJveFswIDAgMzAwIDE0NF0vQ29udGVudHMgNCAwIFIvUmVzb3VyY2VzPDwvRm9udDw8L0YxIDUgMCBSPj4+Pj4+ZW5kb2JqCjQgMCBvYmo8PC9MZW5ndGggNDQ+PnN0cmVhbQpCVCAvRjEgMTggVGYgMjAgNzAgVGQgKEhvbGEgZnJhY2Npb25lcykgVGogRVQKZW5kc3RyZWFtCmVuZG9iago1IDAgb2JqPDwvVHlwZS9Gb250L1N1YnR5cGUvVHlwZTEvQmFzZUZvbnQvSGVsdmV0aWNhPj5lbmRvYmoKdHJhaWxlcjw8L1Jvb3QgMSAwIFI+Pgo=', 'base64');
+  assert.match(await textoPDF(pdf), /Hola fracciones/);
+});
+test('juegos: sopa de letras, unir, completar y ordenar', () => {
+  const { prepararJuegos } = require('../src/juegos');
+  const qs = prepararJuegos([
+    { tipo: 'sopa_letras', enunciado: 'Busca', palabras: ['energía', 'Sol', 'viento', 'agua', 'carbón'], respuesta_correcta: '' },
+    { tipo: 'unir', enunciado: 'Une', pares: [{ izquierda: 'a', derecha: '1' }, { izquierda: 'b', derecha: '2' }, { izquierda: 'c', derecha: '3' }], respuesta_correcta: '' },
+    { tipo: 'completar_palabra', enunciado: 'x', respuesta_correcta: 'renovable' },
+    { tipo: 'ordenar_frase', enunciado: 'x', respuesta_correcta: 'El Sol da luz y calor' },
+    { tipo: 'unir', enunciado: 'mal', pares: [{ izquierda: 'a', derecha: '1' }], respuesta_correcta: '' },
+  ], { semilla: 9 });
+  assert.equal(qs.length, 4, 'el unir con 1 pareja se descarta');
+  const sopa = qs[0];
+  assert.deepEqual(sopa.palabras.sort(), ['AGUA', 'CARBON', 'ENERGIA', 'SOL', 'VIENTO']);
+  for (const u of sopa.ubicaciones) {
+    const leida = [...u.palabra].map((_, i) => sopa.cuadricula[u.y + u.dy * i][u.x + u.dx * i]).join('');
+    assert.equal(leida, u.palabra);
+  }
+  assert.notDeepEqual(qs[1].ordenDerecha, [0, 1, 2]);
+  assert.equal(qs[2].mascara.length, 9); assert.ok(qs[2].mascara.includes('_')); assert.equal(qs[2].mascara[0], 'r');
+  assert.notEqual(qs[3].desordenadas.join(' '), qs[3].respuesta_correcta);
+  const html = Render.materialHTML({ tipo: 'ejercicios', datos: { titulo: 't', preguntas: qs } }, { conSoluciones: true });
+  assert.match(html, /table class="sopa"/); assert.match(html, /table class="unir"/); assert.match(html, /letra-hueco/); assert.match(html, /class="ficha"/);
+});
+test('modo sin IA con juegos y explicación infantil', () => {
+  const { generarLocal, simplificar } = require('../src/local');
+  const texto = fs.readFileSync(path.join(__dirname, 'texto-ejemplo.txt'), 'utf8');
+  const x = generarLocal({ textos: [{ nombre: 'e', texto }], tipo: 'ejercicios', perfil: { edad: 10 }, opciones: { numPreguntas: 12, juegos: true, semilla: 4 } });
+  const tipos = new Set(x.preguntas.map((q) => q.tipo));
+  assert.ok(['unir', 'sopa_letras', 'completar_palabra', 'ordenar_frase'].some((t) => tipos.has(t)));
+  assert.equal(x.preguntas.length, 12);
+  const solo = generarLocal({ textos: [{ nombre: 'e', texto }], tipo: 'examen', perfil: { edad: 10 }, opciones: { numPreguntas: 5, tiposPregunta: 'juegos', semilla: 4 } });
+  assert.ok(solo.preguntas.every((q) => ['unir', 'sopa_letras', 'completar_palabra', 'ordenar_frase'].includes(q.tipo)));
+  assert.equal(simplificar('La materia se denomina sólida.'), 'La materia se llama sólida.');
+});
+
+// ---------- Lo más importante (lo que el libro destaca) ----------
+test('destacados en el texto: avisos, ejemplos, viñetas, ejercicios y repeticiones', () => {
+  const D = require('../src/destacados');
+  const t = ['RECUERDA', 'Los mamíferos tienen pelo y maman de pequeños.', 'Ejemplo: el perro y la ballena son mamíferos.',
+    '• Las aves tienen plumas.', '1. Calcula 3 x 4.', '2. Calcula 5 x 6.', 'La energía solar es limpia. La energía solar no se agota. Usamos la energía solar.'].join('\n');
+  const d = D.destacadosDeTexto(t);
+  const de = (m) => d.filter((x) => x.motivos.includes(m)).map((x) => x.texto);
+  assert.deepEqual(de('aviso'), ['Los mamíferos tienen pelo y maman de pequeños.']);
+  assert.ok(de('ejemplo')[0].startsWith('el perro y la ballena'));
+  assert.deepEqual(de('vineta'), ['Las aves tienen plumas.']);
+  assert.match(de('ejercicio')[0], /Calcula 3 x 4 \(aparece 2 veces\)/);
+  assert.ok(de('repetido').includes('energía solar'));
+  // Los avisos van antes que lo demás.
+  assert.ok(d[0].motivos.includes('aviso'));
+});
+
+test('destacados en Word: negrita, color, resaltado, recuadro y viñetas', async () => {
+  const { Document, Packer, Paragraph, TextRun, Table, TableRow, TableCell, HeadingLevel } = require('docx');
+  const doc = new Document({ sections: [{ children: [
+    new Paragraph({ heading: HeadingLevel.HEADING_1, children: [new TextRun({ text: 'Los animales', bold: true })] }),
+    new Paragraph({ children: [new TextRun('Los animales vertebrados tienen '), new TextRun({ text: 'esqueleto interno', bold: true }), new TextRun('.')] }),
+    new Paragraph({ children: [new TextRun({ text: 'Los invertebrados no tienen huesos.', color: 'D62828' })] }),
+    new Paragraph({ children: [new TextRun({ text: 'Los peces respiran por branquias.', highlight: 'yellow' })] }),
+    new Table({ rows: [new TableRow({ children: [new TableCell({ children: [new Paragraph('Recuerda: los anfibios viven en el agua y en la tierra.')] })] })] }),
+    new Paragraph({ text: 'Los reptiles tienen escamas.', bullet: { level: 0 } }),
+  ] }] });
+  const buf = await Packer.toBuffer(doc);
+  const d = await require('../src/destacados').destacadosDOCX(buf);
+  const motivo = (txt) => (d.find((x) => x.texto === txt) || {}).motivos || [];
+  assert.ok(motivo('esqueleto interno').includes('negrita'));
+  assert.ok(motivo('Los invertebrados no tienen huesos.').includes('color'));
+  assert.ok(motivo('Los peces respiran por branquias.').includes('resaltado'));
+  assert.ok(motivo('Recuerda: los anfibios viven en el agua y en la tierra.').includes('recuadro'));
+  assert.ok(motivo('Los reptiles tienen escamas.').includes('vineta'));
+  assert.ok(!d.some((x) => x.texto === 'Los animales'), 'los títulos no cuentan');
+});
+
+test('destacados en PDF: color, fondo, recuadro, negrita y viñetas', async () => {
+  const leer = require('../src/leer');
+  leer.configurar({ cache: fs.mkdtempSync(path.join(os.tmpdir(), 'cache-')) });
+  const { destacados } = await leer.leerFuente({ tipo: 'archivo', ruta: path.join(__dirname, 'destacados.pdf'), nombre: 'p.pdf' });
+  const motivo = (inicio) => (destacados.find((x) => x.texto.startsWith(inicio)) || {}).motivos || [];
+  assert.ok(motivo('La fotosíntesis es').includes('color'));
+  assert.ok(motivo('Las flores son los órganos').includes('resaltado'));
+  assert.ok(motivo('Recuerda: las plantas').includes('recuadro'));
+  assert.ok(motivo('Recuerda: las plantas').includes('aviso'));
+  assert.ok(motivo('clorofila').includes('negrita'));
+  assert.ok(motivo('Las plantas sin flores').includes('vineta'));
+  assert.ok(!destacados.some((x) => x.texto === 'Las plantas'), 'el título no cuenta');
+});
+
+test('sin IA: lo destacado va primero en el resumen, en «Lo más importante» y en las preguntas', () => {
+  const { generarLocal } = require('../src/local');
+  const texto = fs.readFileSync(path.join(__dirname, 'texto-ejemplo.txt'), 'utf8');
+  const frasesTexto = texto.split(/(?<=[.!?])\s+/).filter((f) => f.split(/\s+/).length >= 6);
+  const elegida = frasesTexto[frasesTexto.length - 2].trim();
+  const destacados = [{ texto: elegida, motivos: ['recuadro'] }];
+  const sin = generarLocal({ textos: [{ nombre: 'e', texto }], tipo: 'resumen', perfil: { edad: 10 }, opciones: { semilla: 2 } });
+  const con = generarLocal({ textos: [{ nombre: 'e', texto, destacados }], tipo: 'resumen', perfil: { edad: 10 }, opciones: { semilla: 2 } });
+  assert.ok(con.lo_mas_importante.length >= 4 && sin.lo_mas_importante.length >= 4);
+  assert.equal(con.lo_mas_importante.some((x) => x.startsWith(elegida.slice(0, 40))), true);
+  assert.ok(con.secciones.some((s) => s.texto.includes(elegida.slice(0, 40))));
+  const ex = generarLocal({ textos: [{ nombre: 'e', texto, destacados }], tipo: 'examen', perfil: { edad: 10 }, opciones: { numPreguntas: 6, semilla: 2 } });
+  const clave = elegida.split(/\s+/).slice(-4).join(' ').replace(/[.!?]$/, '');
+  assert.ok(JSON.stringify(ex.preguntas.slice(0, 2)).includes(clave.split(' ').slice(-1)[0].replace(/[.!?]$/, '')), 'la primera pregunta es sobre lo destacado');
+});
+
+test('con IA: se pide «lo más importante» y se pinta el recuadro', () => {
+  const { systemPrompt } = require('../src/ai');
+  assert.ok(ESQUEMA.properties.lo_mas_importante && ESQUEMA.required.includes('lo_mas_importante'));
+  assert.match(systemPrompt({ nombre: 'D', edad: 10, curso: '5º' }), /recuadros/);
+  const D = require('../src/destacados');
+  assert.match(D.textoParaIA('tema.pdf', [{ texto: 'Las aves tienen plumas.', motivos: ['color', 'recuadro'] }]), /Las aves tienen plumas\. \[en color, en un recuadro\]/);
+  const mat = { tipo: 'resumen', datos: { titulo: 't', lo_mas_importante: ['Uno', 'Dos'], secciones: [] } };
+  assert.match(Render.materialHTML(mat), /class="importante"[\s\S]*Uno/);
+  const exam = { tipo: 'examen', datos: { titulo: 't', lo_mas_importante: ['Uno'], preguntas: [] } };
+  assert.doesNotMatch(Render.materialHTML(exam), /class="importante"/, 'en el examen no se chiva');
+  assert.match(Render.materialHTML(exam, { conSoluciones: true }), /class="importante"/);
+});
+
+// ---------- Descansos, correo y modo muestra ----------
+test('descansos: se guardan por alumno, se pueden quitar y tienen límites', () => {
+  const st = new Store(fs.mkdtempSync(path.join(os.tmpdir(), 'st-')));
+  const p = st.upsertPerfil({ nombre: 'Dani', edad: 10 });
+  assert.deepEqual(st.setDescanso(p.id, { activo: false, estudioMin: '40', descansoMin: '10' }), { activo: false, estudioMin: 40, descansoMin: 10 });
+  assert.deepEqual(st.setDescanso(p.id, { activo: true, estudioMin: 1, descansoMin: 500 }), { activo: true, estudioMin: 5, descansoMin: 60 });
+  assert.equal(st.listPerfiles()[0].descanso.activo, true);
+});
+
+test('correo: servidores, direcciones, programa de correo y contactos', () => {
+  const C = require('../src/correo');
+  assert.equal(C.servidorPara('ana@gmail.com').host, 'smtp.gmail.com');
+  assert.equal(C.servidorPara('ana@hotmail.es').noDirecto, true);
+  assert.equal(C.servidorPara('ana@colegio.es').host, 'smtp.colegio.es');
+  assert.deepEqual(C.separarCorreos('a@b.es, c@d.com; a@b.es'), ['a@b.es', 'c@d.com']);
+  assert.throws(() => C.separarCorreos('a@b.es, nada'), /nada/);
+  assert.equal(C.nombreDeProgId('Thunderbird.Url.mailto').mapi, true);
+  assert.equal(C.nombreDeProgId('Outlook.URL.mailto.15').mapi, true);
+  assert.equal(C.nombreDeProgId('ChromeHTML').mapi, false);
+  assert.match(C.mailto({ para: ['a@b.es'], asunto: 'Hola y adiós', cuerpo: 'x' }), /^mailto:a%40b\.es\?subject=Hola%20y%20adi%C3%B3s&body=x$/);
+  const st = new Store(fs.mkdtempSync(path.join(os.tmpdir(), 'st-')));
+  st.setCorreo({ email: 'yo@gmail.com' }); st.addContactos(['Profe@Cole.es']); st.addContactos(['profe@cole.es', 'abu@gmail.com']);
+  assert.deepEqual(st.getCorreo().contactos, ['profe@cole.es', 'abu@gmail.com']);
+  assert.equal(st.getCorreo().email, 'yo@gmail.com');
+});
+
+test('modo muestra: solo un trozo, sin preguntas y con marca de agua', () => {
+  const { recortarMuestra } = require('../src/muestra');
+  const d = recortarMuestra({ titulo: 't', secciones: [1, 2, 3, 4, 5, 6].map((i) => ({ titulo: `S${i}`, texto: 'palabra '.repeat(60), puntos_clave: ['a', 'b'] })),
+    lo_mas_importante: ['1', '2', '3', '4'], vocabulario: [1, 2, 3, 4].map((i) => ({ termino: `t${i}`, definicion: 'd' })), preguntas: [{ tipo: 'opcion_multiple' }], esquema: [] });
+  assert.equal(d.secciones.length, 2); assert.ok(d.secciones[1].texto.endsWith('…')); assert.ok(d.secciones[1].texto.length < 300);
+  assert.equal(d.preguntas.length, 0); assert.equal(d.lo_mas_importante.length, 2); assert.equal(d.muestra, true);
+  const html = Render.materialHTML({ tipo: 'resumen', datos: d });
+  assert.match(html, /class="marca-agua"/); assert.match(html, /class="bloqueado"/);
+});
+
+// ---------- v0.8: calidad de los resúmenes ----------
+const MD = '## 1. Las funciones vitales\n\nLos seres vivos **nacen**, crecen y mueren.\n\n- **Nutrición**: obtener energía.\n  - de los alimentos\n\n> **Recuerda:** la célula es la unidad de vida.\n\n| Reino | Ejemplo |\n|---|---|\n| Animales | perro |\n\n## 2. Clasificación\n\nTexto.\n\n## 3. Más\n\nOtro.\n\n<script>alert(1)</script>';
+test('v0.8 resumen en Markdown se ve con formato y sin HTML peligroso', () => {
+  global.marked = require('marked');
+  const html = Render.mdAHtml(MD);
+  assert.match(html, /<h2[^>]*>1\. Las funciones vitales<\/h2>/);
+  assert.match(html, /<table>/); assert.match(html, /<blockquote>/); assert.match(html, /<strong>nacen<\/strong>/);
+  assert.ok(!html.includes('<script>'));
+  const doc = Render.materialHTML({ tipo: 'resumen', datos: { titulo: 'T', contenido_markdown: MD, lo_mas_importante: ['La célula'] } }, { importante: true });
+  assert.match(doc, /class="doc doc-resumen"/);
+  // los materiales antiguos se siguen viendo igual
+  assert.match(Render.materialHTML(fx, {}), /seccion|pregunta/);
+});
+test('v0.8 Word con títulos, negritas, tablas y «Recuerda»', async () => {
+  const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'dx')), 'r.docx');
+  await exportarDOCX({ tipo: 'resumen', datos: { titulo: 'T', contenido_markdown: MD, lo_mas_importante: ['La célula'], vocabulario: [] } }, { color: true }, f);
+  const html = (await require('mammoth').convertToHtml({ path: f })).value;
+  assert.match(html, /<h2>(<strong>)?1\. Las funciones vitales/); assert.match(html, /<strong>nacen<\/strong>/);
+  assert.match(html, /<td><p>perro<\/p><\/td>/); assert.match(html, /Recuerda/);
+});
+test('v0.8 «Mejorar»: cambios puntuales sin rehacer todo', () => {
+  const { aplicarCambios } = require('../src/ai');
+  const r = aplicarCambios(MD, [
+    { accion: 'insertar_despues', buscar: 'crecen y mueren.', texto: ' *Ejemplo:* una planta.' },
+    { accion: 'reemplazar', buscar: 'Texto.', texto: 'Texto nuevo.' },
+    { accion: 'borrar', buscar: 'no existe', texto: '' },
+  ]);
+  assert.match(r.texto, /mueren\. \*Ejemplo:\* una planta\./); assert.match(r.texto, /Texto nuevo\./);
+  assert.equal(r.fallidos.length, 1);
+  assert.equal(aplicarCambios('a a', [{ accion: 'reemplazar', buscar: 'a', texto: 'b' }]).fallidos.length, 1); // ambiguo: no se toca
+});
+test('v0.8 comprobación de contenido perdido', () => {
+  const Cob = require('../src/cobertura');
+  const c = Cob.conceptosDe([fs.readFileSync(path.join(__dirname, 'texto-ejemplo.txt'), 'utf8')], []);
+  assert.ok(c.length >= 5);
+  const todo = Cob.cobertura(c, c.map((x) => x.texto).join('. '));
+  assert.equal(todo.porcentaje, 100);
+  const medio = Cob.cobertura(c, 'Formas de energía y fuentes renovables');
+  assert.ok(medio.porcentaje < 100 && medio.faltan.length > 0);
+});
+test('v0.8 modo muestra también recorta el resumen nuevo', () => {
+  const { recortarMuestra } = require('../src/muestra');
+  const d = recortarMuestra({ titulo: 'T', contenido_markdown: MD, lo_mas_importante: [] });
+  assert.ok(d.contenido_markdown.length < MD.length); assert.ok(!d.contenido_markdown.includes('## 3.'));
+});
+test('v0.8 Word importado conserva tablas', async () => {
+  const { Document, Packer, Paragraph, Table, TableRow, TableCell } = require('docx');
+  const doc = new Document({ sections: [{ children: [new Paragraph('Tema 1'), new Table({ rows: [new TableRow({ children: [new TableCell({ children: [new Paragraph('Reino')] }), new TableCell({ children: [new Paragraph('Ejemplo')] })] })] })] }] });
+  const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'dw')), 'a.docx'); fs.writeFileSync(f, await Packer.toBuffer(doc));
+  const { docxABloques } = require('../src/extract');
+  const b = await docxABloques(f, 'a.docx');
+  assert.ok(b.some((x) => x.type === 'text' && /<table>/.test(x.text) && /Reino/.test(x.text)));
+});
+
+// ---------- v0.9: resumen sin IA con sentido ----------
+test('v0.9 corrector de errores típicos del OCR en inglés', () => {
+  const { corregirTexto } = require('../src/corrector');
+  const t = corregirTexto('My friends play in the park. He meets fnends on Sunday moming. She alwoys walks the dog with her ded. Ellen plays. Ellen is here.');
+  assert.match(t, /meets friends on Sunday morning/); assert.match(t, /always walks the dog with her dad/);
+  assert.match(t, /Ellen plays/); // los nombres no se «corrigen»
+});
+test('v0.9 ficha de inglés sin IA: tema, gramática explicada, vocabulario y frases', () => {
+  const { fichaIngles, esIngles } = require('../src/ingles');
+  const texto = ['In this unit we learn about free time activities at the weekend.', '1 Tom usually plays football on Saturday.', '2 She sometimes meets her friends in the park.',
+    '3 We never watch TV in the morning.', '4 He always walks the dog after school.', 'Where are your friends?', 'Listen and repeat.', 'Minimizar X Cerrar'].join('\n');
+  assert.ok(esIngles(texto)); assert.ok(!esIngles('La energía es la capacidad que tienen los cuerpos para producir cambios y que se transforma.'));
+  const f = fichaIngles([texto], [{ texto: 'play football go to the cinema', motivos: ['resaltado'] }]);
+  assert.match(f.titulo, /free time activities/);
+  assert.match(f.contenido_markdown, /Adverbios de frecuencia/); assert.match(f.contenido_markdown, /\| \*\*sometimes\*\* \| a veces \|/);
+  assert.match(f.contenido_markdown, /Tom usually plays football on Saturday\./);
+  assert.match(f.contenido_markdown, /\*\*play football\*\*/); assert.match(f.contenido_markdown, /Where are your friends\?/);
+  assert.ok(!/Minimizar/.test(f.contenido_markdown));
+});
+test('v0.9 el resumen sin IA de un libro de inglés sale como ficha', () => {
+  const { generarLocal } = require('../src/local');
+  const texto = 'In this unit we learn about daily routines. I usually get up at seven. She always has breakfast at eight. He sometimes goes to school by bus. They never play football on Monday. We often read books in the evening.';
+  const d = generarLocal({ textos: [{ nombre: 'unit 2', texto }], tipo: 'resumen', perfil: { edad: 10 }, opciones: {} });
+  assert.match(d.titulo, /Inglés: daily routines/); assert.ok(d.contenido_markdown.includes('## Gramática'));
+});
+test('v0.9 localiza el libro dentro de la captura del visor', () => {
+  const P = require('../src/pagina');
+  const ancho = 400; const alto = 300; const datos = Buffer.alloc(ancho * alto * 4);
+  for (let y = 0; y < alto; y++) for (let x = 0; x < ancho; x++) {
+    const i = (y * ancho + x) * 4; const libro = x >= 60 && x < 340 && y >= 50 && y < 280;
+    const v = libro ? (((x * 7 + y * 3) % 50) + 200) : 205; datos[i] = libro ? v : 220; datos[i + 1] = libro ? v - 60 : 212; datos[i + 2] = libro ? 255 : 204; datos[i + 3] = 255;
+  }
+  const r = P.zonaLibro({ ancho, alto, datos, orden: 'bgra' });
+  assert.ok(r && Math.abs(r.x - 60) <= 3 && Math.abs(r.w - 280) <= 4 && Math.abs(r.y - 50) <= 3, JSON.stringify(r));
+  assert.equal(P.partes({ x: 0, y: 0, w: 300, h: 200 }).length, 2); assert.equal(P.partes({ x: 0, y: 0, w: 200, h: 300 }).length, 1);
+});
+test('v0.9 OCR: fuera las líneas poco fiables y los avisos legales', () => {
+  const { lineaFiable } = require('../src/leer');
+  const w = (text, confidence) => ({ text, confidence });
+  assert.ok(lineaFiable({ words: [w('She', 92), w('usually', 90), w('plays', 88)] }));
+  assert.equal(lineaFiable({ words: [w('Y', 30), w('Minimizar', 90), w('X', 40), w('Cerrar', 90)] }), null);
+  assert.equal(lineaFiable({ words: [w('TR', 40), w('Ty', 35), w('Petr', 50), w('7%', 30)] }), null);
+  assert.equal(lineaFiable({ words: [w('Los', 95), w('materiales', 95), w('están', 95), w('protegidos', 95), w('por', 95), w('derechos', 95), w('de', 95), w('autor', 95)] }), null);
 });
