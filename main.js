@@ -1,5 +1,5 @@
 // EstudIA · Sello Sergio Moral — proceso principal de Electron.
-const { app, BrowserWindow, WebContentsView, ipcMain, dialog, session, shell, Menu } = require('electron');
+const { app, BrowserWindow, WebContentsView, ipcMain, dialog, session, shell, Menu, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -194,6 +194,136 @@ async function capturarEntera(wc, maxTramos = 12) {
   return { imagenes, interno: info.interno, cortado: imagenes.length >= maxTramos };
 }
 
+// ---------- Visor de libros: solo la página del libro, nítida, y varias páginas seguidas ----------
+// Busca la página del libro en el visor (la imagen o el lienzo más grande, y su
+// pareja si es una doble página) y el número de página que muestra el visor.
+const SCRIPT_LIBRO = `(() => {
+  const vis = (r) => r.width > 40 && r.height > 40 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth;
+  const cands = [];
+  const mirar = (doc, dx, dy) => {
+    for (const e of doc.querySelectorAll('img, canvas, svg, div, section')) {
+      const tag = e.tagName.toLowerCase();
+      if ((tag === 'div' || tag === 'section') && !/url\\(/.test(getComputedStyle(e).backgroundImage)) continue;
+      const r = e.getBoundingClientRect();
+      if (!vis(r)) continue;
+      cands.push({ e, x: r.left + dx, y: r.top + dy, w: r.width, h: r.height, a: r.width * r.height });
+    }
+    for (const f of doc.querySelectorAll('iframe')) {
+      try { const r = f.getBoundingClientRect(); if (f.contentDocument) mirar(f.contentDocument, dx + r.left, dy + r.top); } catch (e) {}
+    }
+  };
+  mirar(document, 0, 0);
+  cands.sort((a, b) => b.a - a.a);
+  const g = cands[0];
+  let caja = null; let nitida = null;
+  if (g && g.a > innerWidth * innerHeight * 0.12) {
+    const juntas = cands.filter((c) => c.a > g.a * 0.4 && c.a < g.a * 1.6 && Math.abs(c.y - g.y) < g.h * 0.2 && Math.abs(c.h - g.h) < g.h * 0.2);
+    const x0 = Math.max(0, Math.min(...juntas.map((c) => c.x))); const y0 = Math.max(0, Math.min(...juntas.map((c) => c.y)));
+    const x1 = Math.min(innerWidth, Math.max(...juntas.map((c) => c.x + c.w))); const y1 = Math.min(innerHeight, Math.max(...juntas.map((c) => c.y + c.h)));
+    caja = { x: Math.round(x0), y: Math.round(y0), width: Math.round(x1 - x0), height: Math.round(y1 - y0) };
+    // Una sola imagen con más resolución de la que se ve: se copia tal cual (se lee mejor).
+    if (juntas.length === 1 && g.e.tagName === 'IMG' && g.e.naturalWidth > g.w * 1.25 && g.e.complete) {
+      try { const c = document.createElement('canvas'); c.width = g.e.naturalWidth; c.height = g.e.naturalHeight; c.getContext('2d').drawImage(g.e, 0, 0); nitida = c.toDataURL('image/png'); } catch (e) { nitida = null; }
+    }
+  }
+  // Número de página del visor («18 - 19»).
+  let pagina = '';
+  for (const e of document.querySelectorAll('input, span, div, p')) {
+    const t = (e.tagName === 'INPUT' ? e.value : (e.children.length ? '' : e.textContent)) || '';
+    if (/^\\s*\\d{1,3}(\\s*[-–]\\s*\\d{1,3})?\\s*$/.test(t)) { const r = e.getBoundingClientRect(); if (vis({ ...r.toJSON(), width: Math.max(r.width, 41), height: Math.max(r.height, 41) }) && r.top > innerHeight * 0.6) { pagina = t.trim().replace(/\\s+/g, ' '); break; } }
+  }
+  return { caja, nitida, pagina, firma: (g && g.e.currentSrc) || '' };
+})()`;
+
+// Pasa a la página siguiente del visor: su botón «siguiente» si se encuentra; si no, la flecha derecha.
+const SCRIPT_SIGUIENTE = `(() => {
+  const els = [...document.querySelectorAll('button, a, [role=button], [onclick], div, span, i, svg')];
+  let mejor = null; let pts = 0;
+  for (const e of els) {
+    const r = e.getBoundingClientRect();
+    if (r.width < 12 || r.height < 12 || r.width > 160 || r.height > 160 || r.right < 0 || r.left > innerWidth) continue;
+    const txt = [e.getAttribute('aria-label'), e.getAttribute('title'), e.className && e.className.baseVal !== undefined ? e.className.baseVal : e.className, e.id, e.textContent].join(' ').toLowerCase();
+    let p = 0;
+    if (/siguiente|next|avanzar|forward|right|derech/.test(txt)) p += 3;
+    if (/^\\s*(›|>|»|→|❯)\\s*$/.test(e.textContent || '')) p += 3;
+    if (/anterior|prev|back|left|izquier/.test(txt)) p -= 5;
+    if (r.left > innerWidth * 0.85 && r.top > innerHeight * 0.3) p += 2;
+    if (getComputedStyle(e).cursor === 'pointer') p += 1;
+    if (p > pts) { pts = p; mejor = e; }
+  }
+  if (mejor && pts >= 4) { mejor.click(); return 'boton'; }
+  return 'tecla';
+})()`;
+
+async function capturaDelLibro(wc) {
+  const info = await wc.executeJavaScript(SCRIPT_LIBRO, true).catch(() => ({}));
+  if (info.nitida) return { img: nativeImage.createFromDataURL(info.nitida), info };
+  // Para que la letra salga más grande, se agranda la vista un momento (el visor
+  // vuelve a dibujar el libro a más tamaño), se captura solo el libro y se deja como estaba.
+  let img = null;
+  const vista = navegador && navegador.vista;
+  const antes = vista ? vista.getBounds() : null;
+  try {
+    if (antes && antes.width < 2200) {
+      const f = Math.min(2, 2400 / antes.width);
+      vista.setBounds({ x: antes.x, y: antes.y, width: Math.round(antes.width * f), height: Math.round(antes.height * f) });
+      await new Promise((r) => setTimeout(r, 1500));
+      const grande = await wc.executeJavaScript(SCRIPT_LIBRO, true).catch(() => ({}));
+      if (grande.caja && grande.caja.width > (info.caja ? info.caja.width * 1.3 : 0)) img = await wc.capturePage(grande.caja);
+    }
+  } catch (_) { img = null; } finally { if (antes) { vista.setBounds(antes); await new Promise((r) => setTimeout(r, 400)); } }
+  if (!img || img.isEmpty()) img = info.caja ? await wc.capturePage(info.caja) : await wc.capturePage();
+  return { img, info };
+}
+
+let importandoVarias = null;
+ipcMain.handle('nav:cancelar', () => { if (importandoVarias) importandoVarias.cancelar = true; });
+ipcMain.handle('nav:importarVarias', async (_e, cuantas) => {
+  if (!navegador) return null;
+  const wc = navegador.vista.webContents;
+  const n = Math.max(1, Math.min(20, Number(cuantas) || 1)); // 20 pantallas = 40 páginas como mucho
+  const nombreBase = (wc.getTitle() || 'Libro').slice(0, 60);
+  importandoVarias = { cancelar: false };
+  const progreso = (t) => { if (navegador && !navegador.isDestroyed()) navegador.webContents.send('nav:progreso', t); };
+  let hechas = 0; let fin = '';
+  try {
+    for (let i = 0; i < n; i++) {
+      if (importandoVarias.cancelar) { fin = 'Cancelado.'; break; }
+      progreso(`Importando ${i + 1} de ${n}…`);
+      const { img, info } = await capturaDelLibro(wc);
+      const destacados = await destacadosDePagina(wc);
+      const nombre = `${nombreBase}${info.pagina ? ` · pág. ${info.pagina}` : ` · ${i + 1}`}`;
+      await enviarFuenteImportada({ tipo: 'captura', nombre, png: img.toPNG().toString('base64'), miniatura: img.resize({ width: 220 }).toDataURL(), destacados });
+      hechas++;
+      if (i === n - 1) break;
+      // Página siguiente; se espera a que cambie la imagen o el número de página.
+      const ref = await wc.executeJavaScript(SCRIPT_LIBRO, true).catch(() => ({}));
+      const huella = async (caja) => (await wc.capturePage(caja || undefined)).resize({ width: 64, height: 40 }).toBitmap().toString('base64');
+      const antes = { pagina: ref.pagina, firma: ref.firma, huella: await huella(ref.caja) };
+      const como = await wc.executeJavaScript(SCRIPT_SIGUIENTE, true).catch(() => 'tecla');
+      if (como === 'tecla') { wc.sendInputEvent({ type: 'keyDown', keyCode: 'Right' }); wc.sendInputEvent({ type: 'keyUp', keyCode: 'Right' }); }
+      let cambio = false;
+      for (let t = 0; t < 16 && !cambio; t++) {
+        await new Promise((r) => setTimeout(r, 400));
+        const ahora = await wc.executeJavaScript(SCRIPT_LIBRO, true).catch(() => ({}));
+        if ((ahora.pagina && ahora.pagina !== antes.pagina) || (ahora.firma && ahora.firma !== antes.firma)) cambio = true;
+        else if (t >= 3 && !antes.pagina) cambio = (await huella(ahora.caja)) !== antes.huella; // visor sin número de página: se compara la imagen
+      }
+      if (!cambio) { fin = 'No he podido pasar de página (puede que sea la última). Pasa tú a la siguiente y vuelve a pulsar.'; break; }
+      await new Promise((r) => setTimeout(r, 900)); // que termine de cargar la página nueva
+    }
+  } finally { importandoVarias = null; progreso(''); }
+  return { ok: true, nombre: `${hechas} ${hechas === 1 ? 'pantalla' : 'pantallas'} de «${nombreBase}»`, aviso: fin };
+});
+
+async function enviarFuenteImportada(fuente) {
+  if (store.data.guardarApuntes && perfilActivo) {
+    const [g] = persistirFuentes([fuente]);
+    if (g) { store.addApunte(perfilActivo, g); fuente = { ...g, miniatura: fuente.miniatura }; }
+  }
+  ventana.webContents.send('fuente:nueva', fuente);
+}
+
 ipcMain.handle('nav:importar', async (_e, modo) => {
   if (!navegador) return null;
   const wc = navegador.vista.webContents;
@@ -220,6 +350,10 @@ ipcMain.handle('nav:importar', async (_e, modo) => {
     guardarDestacados(ruta, destacados);
     fuentes = [{ tipo: 'archivo', ruta, nombre: `${nombre.replace(/[\\/:*?"<>|]/g, '')}.pdf`, destacados }];
     if (info.interno && !desplegado) aviso = 'Esta página tiene un visor con su propia barra: si en el PDF falta algo, usa también «Importar como imagen».';
+  } else if (modo === 'libro') {
+    const { img, info } = await capturaDelLibro(wc);
+    fuentes = [{ tipo: 'captura', nombre: info.pagina ? `${nombre} · pág. ${info.pagina}` : nombre, png: img.toPNG().toString('base64'), miniatura: img.resize({ width: 220 }).toDataURL(), destacados }];
+    if (!info.caja && !info.nitida) aviso = 'No he distinguido la página del libro: he capturado la pantalla entera.';
   } else {
     const { imagenes, cortado } = await capturarEntera(wc);
     const n = imagenes.length;
@@ -227,14 +361,8 @@ ipcMain.handle('nav:importar', async (_e, modo) => {
       png: img.toPNG().toString('base64'), miniatura: img.resize({ width: 220 }).toDataURL(), destacados: i === 0 ? destacados : [] }));
     if (cortado) aviso = 'La página es muy larga: he importado las primeras 12 pantallas.';
   }
-  for (let fuente of fuentes) {
-    // Se guarda ya en «Mis apuntes» (si está activada la opción de guardar copias).
-    if (store.data.guardarApuntes && perfilActivo) {
-      const [g] = persistirFuentes([fuente]);
-      if (g) { store.addApunte(perfilActivo, g); fuente = { ...g, miniatura: fuente.miniatura }; }
-    }
-    ventana.webContents.send('fuente:nueva', fuente);
-  }
+  // Se guarda ya en «Mis apuntes» (si está activada la opción de guardar copias).
+  for (const fuente of fuentes) await enviarFuenteImportada(fuente);
   return { ok: true, nombre: fuentes.length > 1 ? `${nombre} (${fuentes.length} partes)` : fuentes[0].nombre, aviso };
 });
 ipcMain.handle('nav:cerrarSesion', async () => {
@@ -292,6 +420,78 @@ ipcMain.handle('apuntes:usar', (_e, rutas) => {
     }
     return f;
   });
+});
+
+// Abrir un apunte con el programa del PC (visor de fotos, de PDF...).
+ipcMain.handle('apuntes:abrir', async (_e, ruta) => {
+  exigeEntrada();
+  const a = listarApuntes(null).find((x) => x.ruta === ruta);
+  if (!a || !a.existe) throw new Error('Ese apunte ya no existe.');
+  const err = await shell.openPath(a.ruta);
+  if (err) throw new Error(`Windows no ha podido abrirlo: ${err}`);
+  return true;
+});
+
+const nombreApunte = (n) => String(n || 'apunte').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 90) || 'apunte';
+function rutaLibre(dir, base, ext) {
+  let r = path.join(dir, `${base}${ext}`); let k = 2;
+  while (fs.existsSync(r)) r = path.join(dir, `${base} (${k++})${ext}`);
+  return r;
+}
+
+// Exportar apuntes a una carpeta: tal cual (PNG, PDF, TXT...) o juntos en un solo PDF.
+ipcMain.handle('apuntes:exportar', async (_e, { rutas, juntar }) => {
+  exigeCompleto(); // como los demás documentos, no en el modo muestra
+  const todos = listarApuntes(null);
+  const sel = (rutas || []).map((r) => todos.find((a) => a.ruta === r)).filter((a) => a && a.existe);
+  if (!sel.length) throw new Error('Elige algún apunte que exista.');
+  const r = await dialog.showOpenDialog(ventana, { title: 'Carpeta donde guardar los apuntes', defaultPath: app.getPath('documents'), properties: ['openDirectory', 'createDirectory'] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  const dir = r.filePaths[0]; const hechos = []; const sueltos = [];
+  if (juntar) {
+    // Fotos y textos van al PDF; los PDF y Word se copian al lado (no se pueden meter dentro).
+    const paginas = [];
+    for (const a of sel) {
+      const ext = path.extname(a.ruta).toLowerCase();
+      if (/\.(png|jpe?g|webp|gif|bmp)$/.test(ext)) {
+        const img = nativeImage.createFromPath(a.ruta); const { width, height } = img.getSize();
+        paginas.push({ nombre: a.nombre, img: `data:image/png;base64,${img.toPNG().toString('base64')}`, apaisada: width > height });
+      } else if (ext === '.txt') paginas.push({ nombre: a.nombre, texto: fs.readFileSync(a.ruta, 'utf8') });
+      else sueltos.push(a);
+    }
+    if (paginas.length) {
+      const e = (t) => String(t).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
+      const apaisado = paginas.filter((p) => p.apaisada).length > paginas.length / 2;
+      const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+        @page { size: A4 ${apaisado ? 'landscape' : 'portrait'}; margin: 10mm; }
+        body { margin: 0; font-family: Arial, sans-serif; }
+        .p { page-break-after: always; height: ${apaisado ? '186mm' : '273mm'}; display: flex; flex-direction: column; }
+        .p:last-child { page-break-after: auto; }
+        h1 { font-size: 11pt; color: #555; margin: 0 0 4mm; font-weight: normal; }
+        .img { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; }
+        img { max-width: 100%; max-height: 100%; object-fit: contain; }
+        pre { white-space: pre-wrap; font: 11pt/1.45 Arial, sans-serif; }
+      </style></head><body>${paginas.map((p) => `<div class="p"><h1>${e(p.nombre)}</h1>${p.img ? `<div class="img"><img src="${p.img}"></div>` : `<pre>${e(p.texto)}</pre>`}</div>`).join('')}</body></html>`;
+      const w = new BrowserWindow({ show: false, webPreferences: { sandbox: true, javascript: false } });
+      try {
+        const tmp = path.join(app.getPath('temp'), `estudia-apuntes-${Date.now()}.html`);
+        fs.writeFileSync(tmp, html, 'utf8');
+        await w.loadFile(tmp);
+        const pdf = await w.webContents.printToPDF({ pageSize: 'A4', landscape: apaisado, printBackground: true, margins: { marginType: 'none' } });
+        fs.unlinkSync(tmp);
+        const destino = rutaLibre(dir, `Apuntes ${new Date().toLocaleDateString('es-ES').replace(/\//g, '-')}`, '.pdf');
+        fs.writeFileSync(destino, pdf); hechos.push(destino);
+      } finally { w.destroy(); }
+    }
+  } else sueltos.push(...sel);
+  for (const a of sueltos) {
+    const ext = path.extname(a.ruta) || '';
+    const base = nombreApunte(a.nombre).replace(new RegExp(`${ext.replace('.', '\\.')}$`, 'i'), '');
+    const destino = rutaLibre(dir, base, ext);
+    fs.copyFileSync(a.ruta, destino); hechos.push(destino);
+  }
+  if (hechos.length) shell.showItemInFolder(hechos[0]);
+  return hechos;
 });
 
 ipcMain.handle('apuntes:guardarCopias', (_e, v) => { exigeCompleto(); store.data.guardarApuntes = !!v; store.save(); return true; });
@@ -464,9 +664,9 @@ async function generarYGuardar({ perfil, tipo, bloques, opciones, extra }) {
 }
 
 // Modo «Sin IA (gratis)»: lee los apuntes en el propio ordenador y genera el material.
-async function textosDe(reales) {
+async function textosDe(reales, materia = '') {
   const textos = [];
-  for (const f of reales) { const r = await leer.leerFuente(f); textos.push({ nombre: f.nombre, texto: r.texto, destacados: r.destacados }); }
+  for (const f of reales) { const r = await leer.leerFuente(f, { materia }); textos.push({ nombre: f.nombre, texto: r.texto, marcado: r.marcado, destacados: r.destacados }); }
   return textos;
 }
 
@@ -507,7 +707,7 @@ function textoDeMaterial(d) {
 }
 
 async function generarSinIA({ perfil, tipo, reales, opciones, extra, textosExtra = [] }) {
-  const textos = [...await textosDe(reales), ...textosExtra];
+  const textos = [...await textosDe(reales, opciones.materia), ...textosExtra];
   let datos = conJuegos(limpiar(generarLocal({ textos, tipo, perfil, opciones })), opciones);
   if (estado.muestra) datos = recortarMuestra(datos);
   return store.addMaterial({ muestra: estado.muestra || undefined,
@@ -832,6 +1032,18 @@ app.whenReady().then(() => {
       if (img.isEmpty()) return null;
       const { width, height } = img.getSize();
       return { ancho: width, alto: height, datos: img.toBitmap(), orden: 'bgra' };
+    },
+    // Recorta una zona de la foto y la amplía (la letra pequeña se lee mejor).
+    recortarImagen: (buf, z, escala = 1) => {
+      let img = nativeImage.createFromBuffer(buf).crop({ x: z.x, y: z.y, width: z.w, height: z.h });
+      if (escala > 1.05) img = img.resize({ width: Math.round(z.w * escala), quality: 'best' });
+      return img.toPNG();
+    },
+    // Píxeles RGBA (fotos dentro de un PDF) → PNG.
+    codificarImagen: ({ ancho, alto, datos }) => {
+      const b = Buffer.alloc(datos.length);
+      for (let i = 0; i < datos.length; i += 4) { b[i] = datos[i + 2]; b[i + 1] = datos[i + 1]; b[i + 2] = datos[i]; b[i + 3] = datos[i + 3]; }
+      return nativeImage.createFromBitmap(b, { width: ancho, height: alto }).toPNG();
     },
   });
   // Micrófono permitido solo para la propia app (ejercicios de pronunciación).

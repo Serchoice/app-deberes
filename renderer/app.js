@@ -451,6 +451,7 @@ async function entrarPerfil(p) {
   actualizarModo();
   pintarSaldo();
   pintarPrefs();
+  elegirPestana(S.pestana || (() => { try { return localStorage.getItem("pestana"); } catch (_) { return null; } })() || "resumen");
   $('ultimoCoste').hidden = true;
   pintarFuentes();
   await cargarMateriales();
@@ -464,7 +465,11 @@ function actualizarModo() {
   $('modoMuestraTag').hidden = !muestra;
   $('notaMuestra').hidden = !muestra;
   if (muestra) $('notaMuestra').textContent = `Modo muestra: solo un trozo del resumen o del esquema, con marca de agua. No se puede descargar, enviar ni hacer ejercicios. Usos con IA hoy: ${S.acceso.usosMuestra} de ${S.acceso.limiteMuestra}.`;
-  document.querySelectorAll('.tipo').forEach((b) => { b.disabled = muestra && !S.acceso.tiposMuestra.includes(b.dataset.tipo); });
+  document.querySelectorAll('#pestanas .pestana').forEach((b) => {
+    b.disabled = muestra && !S.acceso.tiposMuestra.includes(b.dataset.pestana);
+    b.title = b.disabled ? 'No disponible en el modo muestra' : '';
+  });
+  if (S.pestana) elegirPestana(muestra && !S.acceso.tiposMuestra.includes(S.pestana) ? 'resumen' : S.pestana);
   $('btnExamenOnline').disabled = muestra;
   // Modo muestra: no se puede sacar ningún documento de la app.
   ['btnPDF', 'btnWord', 'btnBajar', 'btnEnviar'].forEach((id) => { $(id).hidden = muestra; });
@@ -495,12 +500,15 @@ async function abrirApuntes() {
     ${r.lista.length ? `<label><input type="checkbox" id="aTodos"> Seleccionar todos</label>
     <ul class="tabla-apuntes">${r.lista.map((a, i) => `<li><input type="checkbox" data-i="${i}"> ${ic(a)}
       <div class="nom"><b title="${esc(a.nombre)}">${esc(a.nombre)}</b><small>${new Date(a.fecha).toLocaleDateString('es-ES')} · ${a.materiales.length ? `usado en: ${esc(a.materiales.join(', '))}` : 'aún sin usar'}</small> ${estado(a)}</div>
-      <span class="tam">${a.copia && a.existe ? tamano(a.bytes) : '—'}</span></li>`).join('')}</ul>`
+      <span class="tam">${a.copia && a.existe ? tamano(a.bytes) : '—'}</span>
+      ${a.existe ? `<button class="btn sec peq" data-abrir="${i}" title="Abrir con el visor de fotos o de PDF del ordenador">👁 Abrir</button>` : ''}</li>`).join('')}</ul>`
     : '<p class="vacio" style="padding:20px">No hay apuntes guardados.</p>'}
     <p class="nota">Espacio que ocupan las copias guardadas (todos los alumnos): <b>${tamano(r.totalCopias)}</b> · datos de la app: ${tamano(r.datos)}</p>
     <label><input type="checkbox" id="aGuardar" ${r.guardarApuntes ? 'checked' : ''} ${S.acceso.desbloqueado ? '' : 'disabled'}> Guardar una copia de las páginas que importe a partir de ahora ${S.acceso.desbloqueado ? '' : '<small>(necesita la clave)</small>'}</label>
     <p class="error" id="mErr"></p>
-    <div class="acciones"><button class="btn sec rojo" id="aBorrar" disabled>🗑 Borrar seleccionados</button><span class="sep"></span>
+    <div class="acciones"><button class="btn sec rojo" id="aBorrar" disabled>🗑 Borrar seleccionados</button>
+      <button class="btn sec solo-completo" id="aExportar" disabled title="Guarda los seleccionados en una carpeta (fotos en PNG, PDF, texto…)">📤 Exportar</button>
+      <button class="btn sec solo-completo" id="aJuntar" disabled title="Junta las fotos y textos seleccionados en un solo PDF">📑 Juntar en un PDF</button><span class="sep"></span>
       <button class="btn sec" id="mNo">Cerrar</button><button class="btn" id="aUsar" disabled>Usar seleccionados</button></div>`);
   const checks = [...c.querySelectorAll('input[data-i]')];
   const elegidos = () => checks.filter((x) => x.checked).map((x) => r.lista[Number(x.dataset.i)]);
@@ -509,7 +517,20 @@ async function abrirApuntes() {
     c.querySelector('#aBorrar').disabled = !sel.length;
     c.querySelector('#aUsar').disabled = !sel.some((a) => a.existe);
     c.querySelector('#aBorrar').textContent = sel.length ? `🗑 Borrar ${sel.length}` : '🗑 Borrar seleccionados';
+    c.querySelector('#aExportar').disabled = !sel.some((a) => a.existe);
+    c.querySelector('#aJuntar').disabled = !sel.some((a) => a.existe);
   };
+  const muestra = S.acceso && S.acceso.muestra && !S.acceso.desbloqueado;
+  c.querySelectorAll('.solo-completo').forEach((el) => { el.hidden = muestra; });
+  c.querySelectorAll('[data-abrir]').forEach((b) => { b.onclick = async () => { try { await api.apuntes.abrir(r.lista[Number(b.dataset.abrir)].ruta); } catch (e) { c.querySelector('#mErr').textContent = msgError(e); } }; });
+  const exportar = async (juntar) => {
+    try {
+      const hechos = await conCarga(juntar ? 'Juntando en un PDF…' : 'Exportando…', () => api.apuntes.exportar({ rutas: elegidos().filter((a) => a.existe).map((a) => a.ruta), juntar }));
+      if (hechos) c.querySelector('#mErr').innerHTML = `<span style="color:#1b7a4b">✔ Guardado${hechos.length > 1 ? `s ${hechos.length} archivos` : ''}: ${esc(hechos.map((h) => h.split(/[\\/]/).pop()).join(', '))}</span>`;
+    } catch (e) { c.querySelector('#mErr').textContent = msgError(e); }
+  };
+  c.querySelector('#aExportar').onclick = () => exportar(false);
+  c.querySelector('#aJuntar').onclick = () => exportar(true);
   checks.forEach((x) => { x.onchange = refrescar; });
   if (c.querySelector('#aTodos')) c.querySelector('#aTodos').onchange = (e) => { checks.forEach((x) => { x.checked = e.target.checked; }); refrescar(); };
   c.querySelector('#aGuardar').onchange = (e) => api.apuntes.guardarCopias(e.target.checked);
@@ -559,7 +580,30 @@ function iconoFuente(f) {
   return n.endsWith('.pdf') ? '📕' : n.endsWith('.docx') ? '📘' : n.endsWith('.txt') ? '📄' : '🖼️';
 }
 
-document.querySelectorAll('.tipo').forEach((b) => {
+// ---------- Pestañas: cada acción con sus propias opciones ----------
+const PESTANAS = {
+  resumen: { boton: '📘 Hacer el resumen', nota: 'Un resumen completo del tema, con lo más importante destacado.', infantil: true, preg: false },
+  esquema: { boton: '🧭 Hacer el esquema', nota: 'Las ideas principales del tema organizadas en un esquema.', infantil: true, preg: false },
+  ejercicios: { boton: '🎯 Empezar los ejercicios', nota: 'Ejercicios para hacer en el ordenador, con corrección al momento. También se guardan para imprimir.', infantil: false, preg: true, online: true },
+  examen: { boton: '📝 Hacer el examen', nota: 'Un examen para imprimir (con o sin soluciones) o para hacer en el ordenador.', infantil: false, preg: true },
+};
+function elegirPestana(t) {
+  if (!PESTANAS[t]) t = 'resumen';
+  S.pestana = t;
+  const P = PESTANAS[t];
+  document.querySelectorAll('#pestanas .pestana').forEach((b) => { b.classList.toggle('activa', b.dataset.pestana === t); b.setAttribute('aria-selected', b.dataset.pestana === t); });
+  $('pestanaNota').textContent = P.nota;
+  $('filaInfantil').hidden = !P.infantil;
+  $('opcionesPreg').hidden = !P.preg;
+  $('filaDesordenar').hidden = !P.online;
+  $('btnGenerar').dataset.tipo = t;
+  $('btnGenerar').textContent = P.boton;
+  $('btnGenerar').disabled = !!document.querySelector(`#pestanas .pestana[data-pestana=${t}]`).disabled;
+  try { localStorage.setItem('pestana', t); } catch (_) {}
+}
+document.querySelectorAll('#pestanas .pestana').forEach((b) => { b.onclick = () => elegirPestana(b.dataset.pestana); });
+
+[$('btnGenerar')].forEach((b) => {
   b.onclick = async () => {
     $('genError').textContent = '';
     if (!S.fuentes.some((f) => !f.apagada) && S.material) {
@@ -580,9 +624,10 @@ document.querySelectorAll('.tipo').forEach((b) => {
         fuentes: usadas.map(({ miniatura, apagada, ...f }) => f),
         opciones: {
           motor: prefsExamen().motor,
-          infantil: $('optInfantil').checked, juegos: $('optJuegos').checked,
+          infantil: PESTANAS[tipo] && PESTANAS[tipo].infantil ? $('optInfantil').checked : false,
+          juegos: tipo === 'ejercicios' || tipo === 'examen' ? $('optJuegos').checked : false,
           materia: $('materia').value, indicaciones: $('indicaciones').value.trim(),
-          ...(tipo === 'ejercicios' || tipo === 'examen' ? { numPreguntas: Number($('numPreg').value), dificultad: $('dificultad').value, tiposPregunta: prefsExamen().tiposPregunta } : {}),
+          ...(tipo === 'ejercicios' || tipo === 'examen' ? { numPreguntas: Number($('numPreg').value), dificultad: $('dificultad').value, tiposPregunta: $('tiposPreg').value } : {}),
         },
       });
       S.acceso = await api.acceso.estado(); actualizarModo(); pintarSaldo();
@@ -595,6 +640,8 @@ document.querySelectorAll('.tipo').forEach((b) => {
       await cargarMateriales();
       verMaterial(mat);
       Sonidos.campana();
+      // Ejercicios online: se empiezan directamente en el ordenador.
+      if (tipo === 'ejercicios' && (mat.datos.preguntas || []).length && !(S.acceso.muestra && !S.acceso.desbloqueado)) empezarQuiz(mat.datos.preguntas, $('optDesordenar').checked);
     } catch (e) {
       $('genError').textContent = msgError(e);
       S.acceso = await api.acceso.estado(); pintarSaldo();
@@ -694,12 +741,13 @@ document.querySelectorAll('#motor button').forEach((b) => { b.onclick = () => { 
 function guardarPrefs(p) { localStorage.setItem('examen:' + S.perfil.id, JSON.stringify({ ...prefsExamen(), ...p })); }
 function pintarPrefs() {
   const p = prefsExamen();
-  $('numPreg').value = String(p.numPreguntas); $('dificultad').value = p.dificultad;
+  $('numPreg').value = String(p.numPreguntas); $('dificultad').value = p.dificultad; $('tiposPreg').value = p.tiposPregunta || 'mezcla';
   $('optInfantil').checked = !!p.infantil; $('optJuegos').checked = !!p.juegos;
   pintarMotor();
 }
 $('numPreg').onchange = () => guardarPrefs({ numPreguntas: Number($('numPreg').value) });
 $('dificultad').onchange = () => guardarPrefs({ dificultad: $('dificultad').value });
+$('tiposPreg').onchange = () => guardarPrefs({ tiposPregunta: $('tiposPreg').value });
 $('optInfantil').onchange = () => guardarPrefs({ infantil: $('optInfantil').checked });
 $('optJuegos').onchange = () => guardarPrefs({ juegos: $('optJuegos').checked });
 

@@ -12,6 +12,8 @@ const norm = (s) => quitaTildes(String(s).toLowerCase());
 
 // Generador pseudoaleatorio con semilla, para que un mismo material dé siempre
 // el mismo resultado salvo que se pida otra variante.
+const Ingles = require('./ingles');
+
 function rng(semilla) {
   let x = semilla >>> 0 || 1;
   return () => { x ^= x << 13; x >>>= 0; x ^= x >> 17; x ^= x << 5; x >>>= 0; return x / 4294967296; };
@@ -556,9 +558,25 @@ const CONSEJOS = {
 
 function generarLocal({ textos, tipo, perfil = {}, opciones = {} }) {
   const texto = textos.map((t) => t.texto).join('\n\n');
+  // Libros de inglés: ficha de la unidad (gramática explicada, vocabulario, frases modelo...).
+  const enIngles = /ingl|english/i.test(opciones.materia || '') || (!opciones.materia && Ingles.esIngles(texto));
+  if (enIngles && (tipo === 'resumen' || tipo === 'esquema')) {
+    const f = Ingles.fichaIngles(textos.map((t) => t.marcado || t.texto), textos.flatMap((t) => t.destacados || []));
+    if (f) {
+      const base = { titulo: f.titulo, materia: opciones.materia || 'Inglés', nivel: perfil.curso || '', introduccion: '', lo_mas_importante: f.lo_mas_importante,
+        secciones: [], esquema: [], vocabulario: [], preguntas: [], consejo_final: '', generadoSinIA: true };
+      if (tipo === 'esquema') return { ...base, esquema: f.esquema };
+      let preguntas = [];
+      try { preguntas = generarPreguntas(analizar(f.frases.join('\n'), []), { numPreguntas: 3, dificultad: 'facil', tiposPregunta: 'test', ingles: true, semilla: opciones.semilla || (Date.now() & 0xffff), edad: perfil.edad }); } catch (_) {}
+      return { ...base, contenido_markdown: f.contenido_markdown, vocabulario: f.vocabulario, preguntas,
+        introduccion: 'Ficha de la unidad hecha sin IA a partir de las páginas del libro: de qué trata, la gramática explicada, el vocabulario y frases para practicar.',
+        consejo_final: 'Lee las frases modelo en voz alta y cambia una palabra cada vez para inventar las tuyas.' };
+    }
+  }
   const A = analizar(texto, textos.flatMap((t) => t.destacados || []));
   if (A.todas.length < 3) throw new Error('No he encontrado suficiente texto en los apuntes. Si son fotos, que se vean nítidas y derechas; o usa el modo Con IA.');
-  const titulo = A.secs.primerTitulo ? A.secs.primerTitulo : (textos[0] && textos[0].nombre ? textos[0].nombre.replace(/\.[a-z]+$/i, '') : 'Material de estudio');
+  const tituloOK = A.secs.primerTitulo && (A.secs.primerTitulo.match(/[A-Za-zÁÉÍÓÚÑáéíóúñ]{3,}/g) || []).length >= 1 && !/[|=~<>{}\[\]]/.test(A.secs.primerTitulo);
+  const titulo = tituloOK ? A.secs.primerTitulo : (textos[0] && textos[0].nombre ? textos[0].nombre.replace(/\.[a-z]+$/i, '') : 'Material de estudio');
   const ingles = /ingl|english/i.test(opciones.materia || '');
   const datos = {
     titulo, materia: opciones.materia || '', nivel: perfil.curso || '',

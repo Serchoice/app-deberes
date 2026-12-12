@@ -1,7 +1,7 @@
 {
   "name": "estudia-sergio-moral",
   "productName": "EstudIA - Sello Sergio Moral",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "App de estudio para Windows: resúmenes, esquemas, ejercicios y exámenes adaptados a la edad del alumno. Sello Sergio Moral.",
   "author": "Sergio Moral",
   "license": "UNLICENSED",
@@ -52,7 +52,8 @@
     "marked": "^18.4.1",
     "nodemailer": "^8.0.11",
     "pdfjs-dist": "^6.5.438",
-    "tesseract.js": "^7.0.0"
+    "tesseract.js": "^7.0.0",
+    "wordlist-english": "^1.2.1"
   },
   "devDependencies": {
     "electron": "^45.6.1",

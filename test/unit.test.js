@@ -297,3 +297,48 @@ test('v0.8 Word importado conserva tablas', async () => {
   const b = await docxABloques(f, 'a.docx');
   assert.ok(b.some((x) => x.type === 'text' && /<table>/.test(x.text) && /Reino/.test(x.text)));
 });
+
+// ---------- v0.9: resumen sin IA con sentido ----------
+test('v0.9 corrector de errores típicos del OCR en inglés', () => {
+  const { corregirTexto } = require('../src/corrector');
+  const t = corregirTexto('My friends play in the park. He meets fnends on Sunday moming. She alwoys walks the dog with her ded. Ellen plays. Ellen is here.');
+  assert.match(t, /meets friends on Sunday morning/); assert.match(t, /always walks the dog with her dad/);
+  assert.match(t, /Ellen plays/); // los nombres no se «corrigen»
+});
+test('v0.9 ficha de inglés sin IA: tema, gramática explicada, vocabulario y frases', () => {
+  const { fichaIngles, esIngles } = require('../src/ingles');
+  const texto = ['In this unit we learn about free time activities at the weekend.', '1 Tom usually plays football on Saturday.', '2 She sometimes meets her friends in the park.',
+    '3 We never watch TV in the morning.', '4 He always walks the dog after school.', 'Where are your friends?', 'Listen and repeat.', 'Minimizar X Cerrar'].join('\n');
+  assert.ok(esIngles(texto)); assert.ok(!esIngles('La energía es la capacidad que tienen los cuerpos para producir cambios y que se transforma.'));
+  const f = fichaIngles([texto], [{ texto: 'play football go to the cinema', motivos: ['resaltado'] }]);
+  assert.match(f.titulo, /free time activities/);
+  assert.match(f.contenido_markdown, /Adverbios de frecuencia/); assert.match(f.contenido_markdown, /\| \*\*sometimes\*\* \| a veces \|/);
+  assert.match(f.contenido_markdown, /Tom usually plays football on Saturday\./);
+  assert.match(f.contenido_markdown, /\*\*play football\*\*/); assert.match(f.contenido_markdown, /Where are your friends\?/);
+  assert.ok(!/Minimizar/.test(f.contenido_markdown));
+});
+test('v0.9 el resumen sin IA de un libro de inglés sale como ficha', () => {
+  const { generarLocal } = require('../src/local');
+  const texto = 'In this unit we learn about daily routines. I usually get up at seven. She always has breakfast at eight. He sometimes goes to school by bus. They never play football on Monday. We often read books in the evening.';
+  const d = generarLocal({ textos: [{ nombre: 'unit 2', texto }], tipo: 'resumen', perfil: { edad: 10 }, opciones: {} });
+  assert.match(d.titulo, /Inglés: daily routines/); assert.ok(d.contenido_markdown.includes('## Gramática'));
+});
+test('v0.9 localiza el libro dentro de la captura del visor', () => {
+  const P = require('../src/pagina');
+  const ancho = 400; const alto = 300; const datos = Buffer.alloc(ancho * alto * 4);
+  for (let y = 0; y < alto; y++) for (let x = 0; x < ancho; x++) {
+    const i = (y * ancho + x) * 4; const libro = x >= 60 && x < 340 && y >= 50 && y < 280;
+    const v = libro ? (((x * 7 + y * 3) % 50) + 200) : 205; datos[i] = libro ? v : 220; datos[i + 1] = libro ? v - 60 : 212; datos[i + 2] = libro ? 255 : 204; datos[i + 3] = 255;
+  }
+  const r = P.zonaLibro({ ancho, alto, datos, orden: 'bgra' });
+  assert.ok(r && Math.abs(r.x - 60) <= 3 && Math.abs(r.w - 280) <= 4 && Math.abs(r.y - 50) <= 3, JSON.stringify(r));
+  assert.equal(P.partes({ x: 0, y: 0, w: 300, h: 200 }).length, 2); assert.equal(P.partes({ x: 0, y: 0, w: 200, h: 300 }).length, 1);
+});
+test('v0.9 OCR: fuera las líneas poco fiables y los avisos legales', () => {
+  const { lineaFiable } = require('../src/leer');
+  const w = (text, confidence) => ({ text, confidence });
+  assert.ok(lineaFiable({ words: [w('She', 92), w('usually', 90), w('plays', 88)] }));
+  assert.equal(lineaFiable({ words: [w('Y', 30), w('Minimizar', 90), w('X', 40), w('Cerrar', 90)] }), null);
+  assert.equal(lineaFiable({ words: [w('TR', 40), w('Ty', 35), w('Petr', 50), w('7%', 30)] }), null);
+  assert.equal(lineaFiable({ words: [w('Los', 95), w('materiales', 95), w('están', 95), w('protegidos', 95), w('por', 95), w('derechos', 95), w('de', 95), w('autor', 95)] }), null);
+});

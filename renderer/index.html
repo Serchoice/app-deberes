@@ -79,21 +79,29 @@
           </select></label>
         <label>Indicaciones (opcional)
           <input id="indicaciones" placeholder="Ej.: solo el tema 3, más ejercicios de fracciones…"></label>
-        <div class="fila" id="filaConfigPreg">
-          <label style="flex:1">Nº de preguntas<select id="numPreg">
-            <option value="5">5</option><option value="10" selected>10</option><option value="15">15</option>
-            <option value="20">20</option><option value="25">25</option><option value="30">30</option></select></label>
-          <label style="flex:1">Dificultad<select id="dificultad">
-            <option value="facil">Fácil</option><option value="normal" selected>Normal</option><option value="dificil">Difícil</option></select></label>
+        <div class="pestanas" id="pestanas" role="tablist">
+          <button class="pestana" data-pestana="resumen" role="tab">📘 Resumen</button>
+          <button class="pestana" data-pestana="esquema" role="tab">🧭 Esquema</button>
+          <button class="pestana" data-pestana="ejercicios" role="tab">🎯 Ejercicios online</button>
+          <button class="pestana" data-pestana="examen" role="tab">📝 Examen</button>
         </div>
-        <p class="nota" style="margin-top:-6px">El nº de preguntas y la dificultad se usan en Ejercicios y Examen.</p>
-        <label class="opcion-check"><input type="checkbox" id="optInfantil"> 🧒 Explicación fácil para niños <small>(resumen y esquema: sin palabras técnicas, aunque ocupe más)</small></label>
-        <label class="opcion-check"><input type="checkbox" id="optJuegos"> 🎲 Incluir juegos <small>(unir, completar palabras, ordenar frases, sopa de letras)</small></label>
-        <div class="tipos">
-          <button class="tipo" data-tipo="resumen">📘<b>Resumen</b></button>
-          <button class="tipo" data-tipo="esquema">🧭<b>Esquema</b></button>
-          <button class="tipo" data-tipo="ejercicios">✏️<b>Ejercicios</b></button>
-          <button class="tipo" data-tipo="examen">📝<b>Examen</b></button>
+        <div class="panel-pestana" id="panelPestana">
+          <p class="nota" id="pestanaNota"></p>
+          <label class="opcion-check" id="filaInfantil"><input type="checkbox" id="optInfantil"> 🧒 Explicación fácil para niños <small>(mismo contenido y mismos términos, explicados con palabras más sencillas)</small></label>
+          <div id="opcionesPreg">
+            <div class="fila">
+              <label style="flex:1">Nº de preguntas<select id="numPreg">
+                <option value="5">5</option><option value="10" selected>10</option><option value="15">15</option>
+                <option value="20">20</option><option value="25">25</option><option value="30">30</option></select></label>
+              <label style="flex:1">Dificultad<select id="dificultad">
+                <option value="facil">Fácil</option><option value="normal" selected>Normal</option><option value="dificil">Difícil</option></select></label>
+            </div>
+            <label>Tipo de preguntas<select id="tiposPreg">
+              <option value="mezcla">Mezcla</option><option value="test">Solo tipo test</option><option value="escribir">Solo escribir la respuesta</option><option value="juegos">Solo juegos</option></select></label>
+            <label class="opcion-check"><input type="checkbox" id="optJuegos"> 🎲 Incluir juegos <small>(unir, completar palabras, ordenar frases, sopa de letras)</small></label>
+            <label class="opcion-check" id="filaDesordenar"><input type="checkbox" id="optDesordenar" checked> 🔀 Desordenar las preguntas</label>
+          </div>
+          <button class="btn grande" id="btnGenerar" data-tipo="resumen">📘 Hacer el resumen</button>
         </div>
         <p class="nota" id="notaMuestra" hidden></p>
         <p class="aviso-saldo" id="avisoSaldo" hidden></p>

@@ -6,15 +6,25 @@ const aviso = (t, error) => {
 };
 ['atras', 'adelante', 'recargar', 'inicio'].forEach((id) => { $(id).onclick = () => window.nav.ir(id); });
 $('url').addEventListener('keydown', (e) => { if (e.key === 'Enter') window.nav.ir('url', $('url').value); });
+const botones = () => document.querySelectorAll('button.imp, button.imp2, #imgBtn, #txtBtn');
 async function importar(modo) {
   try {
-    document.querySelectorAll('button.imp, #txtBtn').forEach((b) => { b.disabled = true; });
+    botones().forEach((b) => { b.disabled = true; });
     aviso(modo === 'imagen' ? 'Capturando la página entera…' : 'Importando…');
-    const r = await window.nav.importar(modo);
+    let r;
+    if (modo === 'varias') {
+      $('cancelarBtn').hidden = false;
+      r = await window.nav.importarVarias(Number($('cuantas').value) || 1);
+    } else r = await window.nav.importar(modo);
     if (r) aviso(`Añadida: ${r.nombre}. ${r.aviso || 'Pasa a la página siguiente y vuelve a importar si quieres más.'}`);
   } catch (e) { aviso(String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), true); }
-  document.querySelectorAll('button.imp, #txtBtn').forEach((b) => { b.disabled = false; });
+  $('cancelarBtn').hidden = true;
+  botones().forEach((b) => { b.disabled = false; });
 }
+$('libroBtn').onclick = () => importar('libro');
+$('variasBtn').onclick = () => importar('varias');
+$('cancelarBtn').onclick = () => window.nav.cancelar();
+window.nav.onProgreso((t) => { if (t) aviso(t); });
 $('pdfBtn').onclick = () => importar('pdf');
 $('imgBtn').onclick = () => importar('imagen');
 $('txtBtn').onclick = () => importar('texto');

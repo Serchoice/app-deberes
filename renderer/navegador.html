@@ -12,6 +12,9 @@
   button.imp { background: #ffb020; color: #222; font-weight: 700; }
   button:disabled { opacity: .4; cursor: default; }
   input { flex: 1; min-width: 120px; border: 0; border-radius: 8px; padding: 8px 10px; font-size: 13px; }
+  .varias { display: flex; align-items: center; gap: 4px; background: #ffffff18; border-radius: 8px; padding: 2px 6px 2px 2px; }
+  .varias input { flex: 0 0 46px; min-width: 0; width: 46px; padding: 6px 4px; }
+  .varias small { font-size: 12px; }
   #aviso { position: fixed; right: 12px; top: 62px; max-width: 520px; background: #1b7a4b; padding: 8px 14px; border-radius: 8px; display: none; }
 </style>
 </head>
@@ -22,9 +25,14 @@
   <button id="recargar" title="Recargar">⟳</button>
   <button id="inicio" title="Aula Virtual">🏠</button>
   <input id="url" spellcheck="false">
-  <button class="imp" id="pdfBtn" title="Guarda la página completa en PDF: texto, tablas e imágenes, también lo que no se ve en pantalla">📄 Importar página completa</button>
-  <button class="imp" id="imgBtn" title="Captura la página entera como imágenes (bajando por ella)">📸 Importar como imagen</button>
-  <button id="txtBtn" title="Añade solo el texto de esta página">🔤 Solo texto</button>
+  <button class="imp" id="libroBtn" title="Importa solo la página del libro que se ve (sin los botones del visor), con el máximo detalle">📖 Esta página</button>
+  <span class="varias" title="Importa varias páginas seguidas: la app va pasando página sola (máx. 20 pantallas = 40 páginas)">
+    <button class="imp" id="variasBtn">📚 Varias</button><input id="cuantas" type="number" min="1" max="20" value="10"><small>pantallas</small>
+  </span>
+  <button id="cancelarBtn" hidden>✖ Parar</button>
+  <button id="pdfBtn" class="imp2" title="Guarda la página web completa en PDF: texto, tablas e imágenes, también lo que no se ve en pantalla">📄 PDF</button>
+  <button id="imgBtn" title="Captura la página web entera como imágenes (bajando por ella)">📸 Imagen</button>
+  <button id="txtBtn" title="Añade solo el texto de esta página">🔤 Texto</button>
   <button id="salirBtn" title="Cierra la sesión del Aula Virtual en este equipo">Cerrar sesión</button>
 </div>
 <div id="aviso"></div>

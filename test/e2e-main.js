@@ -20,7 +20,7 @@ const mockListo = require('./mock-api')((b) => { ultimaPeticion = b; }).then((sr
 // El diálogo de Windows para elegir archivos no se puede pulsar en las pruebas.
 require('electron').dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [global.__archivoPrueba] });
 const { shell } = require('electron');
-shell.openExternal = async (u) => { global.__abierto = u; }; shell.showItemInFolder = (r) => { global.__carpeta = r; };
+shell.openExternal = async (u) => { global.__abierto = u; }; shell.openPath = async (r) => { global.__abiertoRuta = r; return ''; }; shell.showItemInFolder = (r) => { global.__carpeta = r; };
 require('../main.js');
 app.on('web-contents-created', (_e, wc) => wc.on('console-message', (ev) => console.log('RENDERER:', ev.message || ev)));
 const out = process.env.OUT || os.tmpdir();
@@ -71,9 +71,17 @@ app.whenReady().then(async () => {
     // Mis apuntes: listar, reutilizar y generar un resumen con ellos
     await js(`document.getElementById('btnApuntes').click()`); await wait(500);
     await shot('3d-apuntes');
+    // v0.9: abrir y exportar apuntes (tal cual o juntos en un PDF)
+    await js(`document.querySelector('[data-abrir]').click()`); await wait(300);
+    console.log('V09 ABRIR APUNTE:', global.__abiertoRuta ? require('path').extname(global.__abiertoRuta) : 'NO');
+    global.__archivoPrueba = path.join(out, 'apuntes-exportados'); fs.rmSync(global.__archivoPrueba, { recursive: true, force: true }); fs.mkdirSync(global.__archivoPrueba, { recursive: true });
+    await js(`document.getElementById('aTodos').click(); document.getElementById('aJuntar').click()`); await wait(2500);
+    await js(`document.getElementById('aExportar').click()`); await wait(1500);
+    console.log('V09 EXPORTAR APUNTES:', fs.readdirSync(global.__archivoPrueba).join(' | '), '|', await js(`document.getElementById('mErr').innerText`));
+    await js(`document.getElementById('aTodos').click()`); await wait(100);
     await js(`document.getElementById('aTodos').click(); document.getElementById('aUsar').click()`); await wait(500);
     console.log('FUENTES REUTILIZADAS:', await js(`document.querySelectorAll('#listaFuentes li').length`));
-    await js(`document.querySelector('.tipo[data-tipo=resumen]').click()`); await wait(2000);
+    await js(`elegirPestana('resumen'); document.getElementById('btnGenerar').click()`); await wait(2000);
     console.log('RESUMEN CON APUNTES GUARDADOS:', await js(`document.getElementById('genError').innerText || 'OK'`), '| imagen enviada:', JSON.stringify(ultimaPeticion).includes('"type":"image"'));
     // v0.8: resumen con formato enriquecido, razonamiento alto, «Mejorar» y deshacer
     console.log('V08 PETICION:', JSON.stringify({ effort: ultimaPeticion.output_config && ultimaPeticion.output_config.effort, max: ultimaPeticion.max_tokens, md: JSON.stringify(ultimaPeticion.output_config).includes('contenido_markdown') }));
@@ -118,16 +126,16 @@ app.whenReady().then(async () => {
     // Modo sin IA: resumen y examen de 12 preguntas desde un archivo de texto
     await js(`S.fuentes = [{ tipo: 'archivo', ruta: ${JSON.stringify(path.join(__dirname, 'texto-ejemplo.txt'))}, nombre: 'energia.txt' }]; pintarFuentes();
       document.querySelector('#motor [data-motor=local]').click();`);
-    await js(`document.querySelector('.tipo[data-tipo=resumen]').click()`); await wait(1500);
+    await js(`elegirPestana('resumen'); document.getElementById('btnGenerar').click()`); await wait(1500);
     console.log('SIN IA RESUMEN:', await js(`(document.getElementById('genError').innerText || 'OK') + ' | ' + document.getElementById('ultimoCoste').innerText + ' | secciones: ' + document.querySelectorAll('#contenido .seccion').length`));
     await shot('8-sin-ia-resumen');
     // Lo más importante: un PDF con partes en color, resaltadas, en recuadro y en viñetas
     await js(`S.fuentes = [{ tipo: 'archivo', ruta: ${JSON.stringify(path.join(__dirname, 'destacados.pdf'))}, nombre: 'plantas.pdf' }]; pintarFuentes();`);
-    await js(`document.querySelector('.tipo[data-tipo=resumen]').click()`); await wait(1500);
+    await js(`elegirPestana('resumen'); document.getElementById('btnGenerar').click()`); await wait(1500);
     console.log('LO MÁS IMPORTANTE:', await js(`(document.getElementById('genError').innerText || 'OK') + ' | ' + [...document.querySelectorAll('#contenido .importante li')].map((x) => x.innerText).join(' / ')`));
     await shot('8b-lo-mas-importante');
     await js(`S.fuentes = [{ tipo: 'archivo', ruta: ${JSON.stringify(path.join(__dirname, 'texto-ejemplo.txt'))}, nombre: 'energia.txt' }]; pintarFuentes();`);
-    await js(`document.getElementById('numPreg').value='15'; document.getElementById('numPreg').onchange(); document.querySelector('.tipo[data-tipo=examen]').click()`); await wait(1500);
+    await js(`document.getElementById('numPreg').value='15'; document.getElementById('numPreg').onchange(); elegirPestana('examen'); document.getElementById('btnGenerar').click()`); await wait(1500);
     console.log('SIN IA EXAMEN:', await js(`(document.getElementById('genError').innerText || 'OK') + ' | preguntas: ' + document.querySelectorAll('#contenido .pregunta').length`));
     // Examen online sin IA desde ese material
     await js(`document.getElementById('btnExamenOnline').click()`); await wait(400);
@@ -177,7 +185,12 @@ app.whenReady().then(async () => {
     console.log('APUNTE SIN USAR LISTADO:', await js(`[...document.querySelectorAll('.tabla-apuntes b')].map((b) => b.textContent).join(' | ')`));
     await js(`document.getElementById('mNo').click()`); await wait(200);
     await js(`S.fuentes = []; pintarFuentes(); document.querySelector('#motor [data-motor=local]').click(); document.querySelector('#listaMateriales li[data-id]').click()`); await wait(300);
-    await js(`document.querySelector('.tipo[data-tipo=ejercicios]').click()`); await wait(1500);
+    await js(`elegirPestana('ejercicios'); document.getElementById('btnGenerar').click()`); await wait(1500);
+    console.log('V09 PESTAÑA EJERCICIOS ONLINE: empieza en el ordenador', await js(`!document.getElementById('quiz').hidden`), '| opciones visibles', await js(`!document.getElementById('opcionesPreg').hidden`));
+    await shot('17-ejercicios-online');
+    await js(`document.getElementById('btnSalirQuiz').click()`); await wait(300);
+    await js(`elegirPestana('resumen')`); await shot('18-pestana-resumen');
+    console.log('V09 PESTAÑA RESUMEN: opciones de preguntas ocultas', await js(`document.getElementById('opcionesPreg').hidden`), '| explicación fácil visible', await js(`!document.getElementById('filaInfantil').hidden`));
     console.log('EJERCICIOS DESDE MATERIAL:', await js(`(document.getElementById('genError').innerText || 'OK') + ' | fuentes: ' + [...document.querySelectorAll('#listaFuentes span')].map((x) => x.textContent).join(', ') + ' | preguntas: ' + document.querySelectorAll('#contenido .pregunta').length`));
     const antes = await js(`S.materiales.length`);
     await js(`document.querySelector('#listaMateriales [data-quitar-mat]').click()`); await wait(300);
@@ -236,21 +249,36 @@ app.whenReady().then(async () => {
     await js(`document.getElementById('btnMuestra').click()`); await wait(800);
     await js(`document.querySelector('.perfil[data-id]').click()`); await wait(800);
     await js(`S.fuentes = [{ tipo: 'archivo', ruta: ${JSON.stringify(path.join(__dirname, 'texto-ejemplo.txt'))}, nombre: 'energia.txt' }]; pintarFuentes(); document.querySelector('#motor [data-motor=local]').click();`);
-    await js(`document.querySelector('.tipo[data-tipo=resumen]').click()`); await wait(1500);
+    await js(`elegirPestana('resumen'); document.getElementById('btnGenerar').click()`); await wait(1500);
     console.log('MUESTRA:', await js(`[(document.getElementById('genError').innerText || 'OK'), 'secciones ' + document.querySelectorAll('#contenido .seccion').length, 'marca ' + !!document.querySelector('#contenido .marca-agua'),
       'PDF visible ' + !document.getElementById('btnPDF').hidden, 'enviar visible ' + !document.getElementById('btnEnviar').hidden, 'ejercicios online ' + !document.getElementById('btnExamenOnline').disabled,
       'materiales ' + S.materiales.length].join(' | ')`));
     console.log('MUESTRA EXPORTAR:', await js(`api.exportar({ materialId: S.material.id, formato: 'pdf' }).then(() => 'EXPORTADO', (e) => 'bloqueado')`));
-    console.log('MUESTRA EJERCICIOS:', await js(`(document.querySelector('.tipo[data-tipo=ejercicios]').disabled ? 'botón desactivado' : 'ACTIVO')`));
+    console.log('MUESTRA EJERCICIOS:', await js(`(document.querySelector('#pestanas [data-pestana=ejercicios]').disabled ? 'botón desactivado' : 'ACTIVO')`));
     await shot('12-muestra');
     await js(`api.abrirAulaVirtual()`); await wait(3000);
     const nav = BrowserWindow.getAllWindows().find((w) => w !== win && w.isVisible());
     console.log('NAVEGADOR:', nav ? nav.getTitle() : 'NO');
     if (nav) fs.writeFileSync(path.join(out, '7-aula.png'), (await nav.webContents.capturePage()).toPNG());
+    // v0.9: visor de libros: solo la página del libro y varias páginas seguidas
+    if (nav) {
+      const { webContents } = require('electron');
+      const vista = webContents.getAllWebContents().find((w) => w !== nav.webContents && w !== win.webContents && !/index\.html|navegador\.html/.test(w.getURL()));
+      await vista.loadFile(path.join(__dirname, 'visor-libro.html')); await wait(800);
+      const antes = await js(`S.fuentes.length`);
+      const r1 = await nav.webContents.executeJavaScript(`window.nav.importar('libro')`); await wait(600);
+      const f1 = (await js(`S.fuentes.slice(${antes})`))[0] || {};
+      const img1 = f1.ruta ? require('electron').nativeImage.createFromPath(f1.ruta) : require('electron').nativeImage.createFromDataURL('data:image/png;base64,' + (f1.png || ''));
+      console.log('V09 ESTA PAGINA:', r1 && r1.nombre, '| tamaño', JSON.stringify(img1.getSize()), '| ventana', JSON.stringify(vista.getOwnerBrowserWindow ? 'x' : ''));
+      const r2 = await nav.webContents.executeJavaScript(`window.nav.importarVarias(5)`); await wait(600);
+      const nombres = (await js(`S.fuentes.slice(${antes + 1}).map((f) => f.nombre)`));
+      console.log('V09 VARIAS:', r2 && r2.nombre, '|', r2 && r2.aviso, '|', nombres.join(' / '));
+      if (f1.ruta) fs.copyFileSync(f1.ruta, path.join(out, 'v09-pagina-libro.png'));
+    }
     // v0.8: importar la página ENTERA, también lo que está fuera de pantalla dentro de un visor con barra propia
     if (nav) {
       const { webContents } = require('electron');
-      const vista = webContents.getAllWebContents().find((w) => w !== nav.webContents && w !== win.webContents && /santillana|about:blank|chrome-error/.test(w.getURL() || 'about:blank'));
+      const vista = webContents.getAllWebContents().find((w) => w !== nav.webContents && w !== win.webContents && !/index\.html|navegador\.html/.test(w.getURL()));
       const largo = '<html><body style="margin:0;overflow:hidden"><div id="visor" style="height:100vh;overflow-y:auto">' + Array.from({ length: 40 }, (_, i) => `<h2>Apartado ${i + 1}</h2><p>Texto del apartado ${i + 1} con una <b>tabla</b>:</p><table border=1><tr><td>dato ${i + 1}</td></tr></table>`).join('') + '<p id="final">FINAL DE LA PÁGINA</p></div></body></html>';
       await vista.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(largo)); await wait(800);
       const antesN = await js(`S.fuentes.length`);
