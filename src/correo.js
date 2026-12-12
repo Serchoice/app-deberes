@@ -120,6 +120,36 @@ function mailto({ para, asunto, cuerpo }) {
   return `mailto:${para.map(encodeURIComponent).join(',')}?${q}`;
 }
 
+// ---------- Correo web (Gmail, Outlook.com, Yahoo) en el navegador ----------
+// Se abre la ventana «Redactar» con destinatarios, asunto y mensaje ya escritos.
+// Los adjuntos no se pueden poner por un enlace: se abre al lado la carpeta con
+// los documentos para arrastrarlos a la ventana del correo.
+const WEB = {
+  gmail: { nombre: 'Gmail' },
+  outlook: { nombre: 'Outlook.com / Hotmail' },
+  yahoo: { nombre: 'Yahoo Mail' },
+};
+function urlCorreoWeb(servicio, { para, asunto, cuerpo, cuenta }) {
+  const to = para.join(',');
+  const enc = (o) => new URLSearchParams(o).toString().replace(/\+/g, '%20');
+  if (servicio === 'gmail') {
+    // Con varias cuentas de Google abiertas, se elige la del remitente si es de Gmail.
+    const u = cuenta && /@(gmail|googlemail)\.com$/i.test(cuenta) ? `u/${encodeURIComponent(cuenta)}/` : '';
+    return `https://mail.google.com/mail/${u}?${enc({ view: 'cm', fs: '1', to, su: asunto, body: cuerpo })}`;
+  }
+  if (servicio === 'outlook') return `https://outlook.live.com/mail/0/deeplink/compose?${enc({ to, subject: asunto, body: cuerpo })}`;
+  if (servicio === 'yahoo') return `https://compose.mail.yahoo.com/?${enc({ to, subject: asunto, body: cuerpo })}`;
+  throw new Error('Servicio de correo no válido.');
+}
+// Servicio web que corresponde a una dirección (para proponerlo por defecto).
+function webPara(email) {
+  const dom = String(email || '').split('@')[1] || '';
+  if (/^(gmail|googlemail)\.com$/i.test(dom)) return 'gmail';
+  if (/^(outlook|hotmail|live|msn)\./i.test(dom)) return 'outlook';
+  if (/^yahoo\./i.test(dom)) return 'yahoo';
+  return null;
+}
+
 // ---------- Envío directo (SMTP) ----------
 async function enviarDirecto({ cuenta, clave, para, asunto, cuerpo, adjuntos }) {
   const nodemailer = require('nodemailer');
@@ -148,4 +178,4 @@ async function enviarDirecto({ cuenta, clave, para, asunto, cuerpo, adjuntos }) 
   return { ok: true };
 }
 
-module.exports = { servidorPara, separarCorreos, detectarGestor, nombreDeProgId, enviarConPrograma, enviarDirecto, mailto, SERVIDORES, PS_MAPI };
+module.exports = { WEB, urlCorreoWeb, webPara, servidorPara, separarCorreos, detectarGestor, nombreDeProgId, enviarConPrograma, enviarDirecto, mailto, SERVIDORES, PS_MAPI };

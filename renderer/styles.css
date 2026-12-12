@@ -213,3 +213,8 @@ textarea { width: 100%; font: inherit; border: 1.5px solid #ccd3e6; border-radiu
 .panel-pestana { border: 2px solid var(--primario, #6c4cf0); border-radius: 0 0 12px 12px; padding: 12px 14px 14px; background: #fff; margin-bottom: 8px; }
 .panel-pestana .nota { margin-top: 0; }
 .btn.grande { width: 100%; font-size: 17px; padding: 12px; margin-top: 10px; }
+
+.pagina-libro { margin: 0 0 18px; }
+.pagina-libro figcaption { font-size: 13px; color: #666; margin-bottom: 6px; }
+.pagina-libro img { display: block; max-width: 100%; border: 1px solid #e3e6f0; border-radius: 6px; }
+.pagina-libro .sin-img { padding: 30px; text-align: center; color: #999; background: #f5f6fa; border-radius: 6px; }

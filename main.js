@@ -78,7 +78,7 @@ function abrirNavegador(url) {
   vista.webContents.on('page-title-updated', avisar);
   vista.webContents.loadURL(url || AULA_VIRTUAL);
   navegador.vista = vista;
-  navegador.on('closed', () => { navegador = null; });
+  navegador.on('closed', () => { navegador = null; sesionPaginas = null; });
 }
 
 ipcMain.handle('nav:abrir', (_e, url) => abrirNavegador(url));
@@ -293,7 +293,7 @@ ipcMain.handle('nav:importarVarias', async (_e, cuantas) => {
       const { img, info } = await capturaDelLibro(wc);
       const destacados = await destacadosDePagina(wc);
       const nombre = `${nombreBase}${info.pagina ? ` · pág. ${info.pagina}` : ` · ${i + 1}`}`;
-      await enviarFuenteImportada({ tipo: 'captura', nombre, png: img.toPNG().toString('base64'), miniatura: img.resize({ width: 220 }).toDataURL(), destacados });
+      await enviarFuenteImportada({ tipo: 'captura', nombre, png: img.toPNG().toString('base64'), miniatura: img.resize({ width: 220 }).toDataURL(), destacados }, nombreBase);
       hechas++;
       if (i === n - 1) break;
       // Página siguiente; se espera a que cambie la imagen o el número de página.
@@ -316,13 +316,55 @@ ipcMain.handle('nav:importarVarias', async (_e, cuantas) => {
   return { ok: true, nombre: `${hechas} ${hechas === 1 ? 'pantalla' : 'pantallas'} de «${nombreBase}»`, aviso: fin };
 });
 
-async function enviarFuenteImportada(fuente) {
-  if (store.data.guardarApuntes && perfilActivo) {
+// Las páginas capturadas del libro se guardan también en «Mis materiales» (un material
+// «Páginas del libro» por libro y sesión, al que se van añadiendo), para verlas,
+// exportarlas, descargarlas o enviarlas.
+let sesionPaginas = null;
+function anadirPaginaAMateriales(g, libro) {
+  if (!perfilActivo || !g || g.tipo !== 'captura-guardada') return null;
+  let mat = sesionPaginas && sesionPaginas.libro === libro ? store.getMaterial(sesionPaginas.materialId) : null;
+  if (!mat) {
+    mat = store.addMaterial({ muestra: estado.muestra || undefined, perfilId: perfilActivo, tipo: 'paginas', coste: 0, motor: 'local', materia: '',
+      datos: { titulo: `${libro} (${new Date().toLocaleDateString('es-ES')})`, paginas: [] }, fuentes: [], fuentesGuardadas: [] });
+    sesionPaginas = { libro, materialId: mat.id };
+  }
+  mat.datos.paginas.push({ nombre: g.nombre, ruta: g.ruta });
+  mat.fuentesGuardadas = [...(mat.fuentesGuardadas || []), { tipo: g.tipo, ruta: g.ruta, nombre: g.nombre }];
+  mat.fuentes = mat.fuentesGuardadas.map((f) => f.nombre);
+  store.save();
+  return mat;
+}
+
+async function enviarFuenteImportada(fuente, libro) {
+  // Las capturas se copian siempre (hacen falta para «Mis materiales»); a la lista de
+  // «Mis apuntes» solo van si está activada la opción de guardar copias.
+  const esCaptura = fuente.tipo === 'captura';
+  if ((store.data.guardarApuntes || esCaptura) && perfilActivo) {
     const [g] = persistirFuentes([fuente]);
-    if (g) { store.addApunte(perfilActivo, g); fuente = { ...g, miniatura: fuente.miniatura }; }
+    if (g) {
+      if (store.data.guardarApuntes) store.addApunte(perfilActivo, g);
+      fuente = { ...g, miniatura: fuente.miniatura };
+      if (esCaptura && anadirPaginaAMateriales(g, libro || 'Páginas del libro')) ventana.webContents.send('materiales:cambiados');
+    }
   }
   ventana.webContents.send('fuente:nueva', fuente);
 }
+
+// Copia de un material «Páginas del libro» con sus imágenes dentro (para verlo o exportarlo).
+function conImagenes(mat, anchoMax = 2000) {
+  if (!mat || mat.tipo !== 'paginas') return mat;
+  const paginas = (mat.datos.paginas || []).map((p) => {
+    try {
+      let img = nativeImage.createFromPath(p.ruta);
+      if (img.isEmpty()) return { ...p };
+      if (img.getSize().width > anchoMax) img = img.resize({ width: anchoMax, quality: 'best' });
+      const { width, height } = img.getSize();
+      return { ...p, src: `data:image/jpeg;base64,${img.toJPEG(90).toString('base64')}`, ancho: width, alto: height };
+    } catch (_) { return { ...p }; }
+  });
+  return { ...mat, datos: { ...mat.datos, paginas } };
+}
+ipcMain.handle('materiales:imagenes', (_e, id) => { exigeEntrada(); const m = store.getMaterial(id); return m ? conImagenes(m, 1600).datos.paginas : []; });
 
 ipcMain.handle('nav:importar', async (_e, modo) => {
   if (!navegador) return null;
@@ -362,7 +404,7 @@ ipcMain.handle('nav:importar', async (_e, modo) => {
     if (cortado) aviso = 'La página es muy larga: he importado las primeras 12 pantallas.';
   }
   // Se guarda ya en «Mis apuntes» (si está activada la opción de guardar copias).
-  for (const fuente of fuentes) await enviarFuenteImportada(fuente);
+  for (const fuente of fuentes) await enviarFuenteImportada(fuente, nombre.slice(0, 60));
   return { ok: true, nombre: fuentes.length > 1 ? `${nombre} (${fuentes.length} partes)` : fuentes[0].nombre, aviso };
 });
 ipcMain.handle('nav:cerrarSesion', async () => {
@@ -492,6 +534,20 @@ ipcMain.handle('apuntes:exportar', async (_e, { rutas, juntar }) => {
   }
   if (hechos.length) shell.showItemInFolder(hechos[0]);
   return hechos;
+});
+
+// Páginas capturadas que ya estaban en «Mis apuntes» → un material «Páginas del libro».
+ipcMain.handle('apuntes:aMateriales', (_e, rutas) => {
+  exigeEntrada();
+  if (!perfilActivo) throw new Error('Elige primero un alumno.');
+  const todos = listarApuntes(null);
+  const sel = (rutas || []).map((r) => todos.find((a) => a.ruta === r)).filter((a) => a && a.existe && a.tipo === 'captura-guardada');
+  if (!sel.length) throw new Error('Elige alguna página capturada.');
+  const guardadas = sel.map((a) => ({ tipo: a.tipo, ruta: a.ruta, nombre: a.nombre }));
+  const libro = (sel[0].nombre || 'Páginas del libro').replace(/\s*·\s*(pág\..*|\d+)$/i, '').replace(/\s*\(parte \d+ de \d+\)$/i, '').slice(0, 60);
+  return store.addMaterial({ muestra: estado.muestra || undefined, perfilId: perfilActivo, tipo: 'paginas', coste: 0, motor: 'local', materia: '',
+    datos: { titulo: `${libro} (${new Date().toLocaleDateString('es-ES')})`, paginas: guardadas.map((g) => ({ nombre: g.nombre, ruta: g.ruta })) },
+    fuentes: guardadas.map((g) => g.nombre), fuentesGuardadas: guardadas });
 });
 
 ipcMain.handle('apuntes:guardarCopias', (_e, v) => { exigeCompleto(); store.data.guardarApuntes = !!v; store.save(); return true; });
@@ -921,7 +977,7 @@ async function crearArchivos({ materialIds, formato, color, conSoluciones }, dir
     usados.add(nombre.toLowerCase());
     const ruta = path.join(dir, nombre);
     const op = { color, conSoluciones, alumno: perfil && perfil.nombre };
-    if (formato === 'docx') await exportarDOCX(mat, op, ruta); else await exportarPDF(BrowserWindow, mat, op, ruta);
+    if (formato === 'docx') await exportarDOCX(conImagenes(mat), op, ruta); else await exportarPDF(BrowserWindow, conImagenes(mat), op, ruta);
     out.push({ ruta, nombre });
   }
   return out;
@@ -954,7 +1010,7 @@ function descifrar(t) {
 }
 function correoPublico() {
   const c = store.getCorreo();
-  return { modo: c.modo, nombre: c.nombre, email: c.email, smtp: c.smtp, hayClave: !!c.claveCifrada, contactos: c.contactos };
+  return { modo: c.modo, nombre: c.nombre, email: c.email, smtp: c.smtp, hayClave: !!c.claveCifrada, contactos: c.contactos, ultimaVia: c.ultimaVia || null, webSugerido: Correo.webPara(c.email) };
 }
 ipcMain.handle('correo:get', async () => { exigeCompleto(); return { ...correoPublico(), gestor: await Correo.detectarGestor().catch(() => ({ nombre: '?', mapi: false })) }; });
 ipcMain.handle('correo:servidor', (_e, email) => Correo.servidorPara(email));
@@ -978,10 +1034,23 @@ ipcMain.handle('correo:enviar', async (_e, pedido) => {
   const c = store.getCorreo();
   let modo = c.modo;
   if (modo === 'auto') modo = (await Correo.detectarGestor()).recomendado === 'programa' || !c.claveCifrada ? 'programa' : 'directo';
-  const dir = fs.mkdtempSync(path.join(app.getPath('temp'), 'estudia-correo-'));
-  const adjuntos = await crearArchivos(pedido, dir);
+  // Lo que se elige en la ventana de enviar manda sobre lo configurado (y se recuerda).
+  const via = ['programa', 'directo', 'gmail', 'outlook', 'yahoo'].includes(pedido.via) ? pedido.via : null;
+  if (via) { modo = via; store.setCorreo({ ultimaVia: via }); }
+  if (modo === 'directo' && !c.claveCifrada) throw new Error('El envío directo no está configurado. Los padres lo pueden configurar en ⚙ Ajustes → Correo, o elige otra forma de enviar.');
   const asunto = String(pedido.asunto || 'Material de estudio').slice(0, 200);
   const cuerpo = `${String(pedido.mensaje || '').trim()}\n\n—\nEnviado con ${require('./renderer/render').SELLO}`.trim();
+  if (Correo.WEB[modo]) {
+    // Gmail, Outlook.com o Yahoo en el navegador: mensaje escrito + carpeta con los documentos.
+    const dir = path.join(app.getPath('downloads'), 'EstudIA para enviar', new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-'));
+    const adjuntos = await crearArchivos(pedido, dir);
+    store.addContactos(para);
+    await shell.openExternal(Correo.urlCorreoWeb(modo, { para, asunto, cuerpo, cuenta: c.email }));
+    shell.showItemInFolder(adjuntos[0].ruta);
+    return { ok: true, modo: 'web', servicio: Correo.WEB[modo].nombre, carpeta: dir, adjuntos: adjuntos.map((a) => a.nombre) };
+  }
+  const dir = fs.mkdtempSync(path.join(app.getPath('temp'), 'estudia-correo-'));
+  const adjuntos = await crearArchivos(pedido, dir);
   store.addContactos(para);
   if (modo === 'directo') {
     await Correo.enviarDirecto({ cuenta: c, clave: descifrar(c.claveCifrada), para, asunto, cuerpo, adjuntos });
@@ -1014,8 +1083,8 @@ ipcMain.handle('exportar', async (_e, { materialId, formato, color, conSolucione
   });
   if (r.canceled || !r.filePath) return null;
   const op = { color, conSoluciones, alumno: perfil && perfil.nombre, modoMuestra: estado.muestra };
-  if (ext === 'pdf') await exportarPDF(BrowserWindow, mat, op, r.filePath);
-  else await exportarDOCX(mat, op, r.filePath);
+  if (ext === 'pdf') await exportarPDF(BrowserWindow, conImagenes(mat), op, r.filePath);
+  else await exportarDOCX(conImagenes(mat), op, r.filePath);
   shell.showItemInFolder(r.filePath);
   return r.filePath;
 });

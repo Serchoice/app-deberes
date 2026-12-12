@@ -4,7 +4,7 @@ const os = require('os');
 const path = require('path');
 const {
   Document, Packer, Paragraph, TextRun, HeadingLevel, AlignmentType, Footer, PageBreak,
-  Table, TableRow, TableCell, WidthType, BorderStyle, ShadingType,
+  Table, TableRow, TableCell, WidthType, BorderStyle, ShadingType, ImageRun,
 } = require('docx');
 const Render = require('../renderer/render.js');
 
@@ -108,7 +108,7 @@ function construirDocx(mat, opciones = {}) {
   const bullet = (text, level = 0, o = {}) => new Paragraph({ bullet: { level }, children: [t(text, { size: 22, ...o })] });
   const parrafos = (txt) => String(txt || '').split(/\n+/).filter((x) => x.trim()).map((x) => p(x.trim()));
 
-  const nombres = { resumen: 'RESUMEN', esquema: 'ESQUEMA', ejercicios: 'HOJA DE EJERCICIOS', examen: 'EXAMEN' };
+  const nombres = { resumen: 'RESUMEN', esquema: 'ESQUEMA', ejercicios: 'HOJA DE EJERCICIOS', examen: 'EXAMEN', paginas: 'PÁGINAS DEL LIBRO' };
   const hijos = [
     new Paragraph({ children: [t(`${nombres[mat.tipo] || 'MATERIAL'}${d.materia ? ' · ' + d.materia.toUpperCase() : ''}`, { bold: true, size: 20, color: NARANJA })] }),
     new Paragraph({ heading: HeadingLevel.HEADING_1, children: [t(d.titulo || 'Material de estudio', { bold: true, size: 40, color: AZUL })] }),
@@ -116,6 +116,18 @@ function construirDocx(mat, opciones = {}) {
   if (opciones.alumno) hijos.push(p(`Alumno/a: ${opciones.alumno}${d.nivel ? '   ·   ' + d.nivel : ''}`, { size: 20 }));
   if (mat.tipo === 'examen') hijos.push(p('Fecha: ______________      Nota: ________', { size: 20 }));
   hijos.push(...parrafos(d.introduccion));
+  // Páginas del libro capturadas: una imagen por página, al ancho de la hoja.
+  if (mat.tipo === 'paginas') {
+    (d.paginas || []).forEach((pg, i) => {
+      if (i) hijos.push(new Paragraph({ children: [new PageBreak()] }));
+      hijos.push(p(`${i + 1}. ${pg.nombre}`, { size: 18, color: '666666' }));
+      const m = String(pg.src || '').match(/^data:image\/(png|jpeg);base64,(.+)$/);
+      if (!m) { hijos.push(p('(imagen no disponible)')); return; }
+      const ancho = 640; const alto = Math.round(ancho * ((pg.alto || 3) / (pg.ancho || 4)));
+      const f = alto > 900 ? 900 / alto : 1;
+      hijos.push(new Paragraph({ alignment: AlignmentType.CENTER, children: [new ImageRun({ type: m[1] === 'png' ? 'png' : 'jpg', data: Buffer.from(m[2], 'base64'), transformation: { width: Math.round(ancho * f), height: Math.round(alto * f) } })] }));
+    });
+  }
   const conPreguntas = mat.tipo === 'examen' || mat.tipo === 'ejercicios';
   if ((d.lo_mas_importante || []).length && (!conPreguntas || opciones.conSoluciones)) {
     // Recuadro naranja (tabla de una celda) con lo esencial del tema.

@@ -79,6 +79,14 @@ app.whenReady().then(async () => {
     await js(`document.getElementById('aExportar').click()`); await wait(1500);
     console.log('V09 EXPORTAR APUNTES:', fs.readdirSync(global.__archivoPrueba).join(' | '), '|', await js(`document.getElementById('mErr').innerText`));
     await js(`document.getElementById('aTodos').click()`); await wait(100);
+    // v0.9: páginas capturadas en «Mis materiales» (verlas, PDF y Word con las imágenes)
+    await js(`[...document.querySelectorAll('input[data-i]')].forEach((x) => { x.checked = /página 12/.test(x.closest('li').innerText); x.onchange(); }); document.getElementById('aMateriales').click()`); await wait(1500);
+    console.log('V09 A MIS MATERIALES:', await js(`[S.material && S.material.tipo, S.material && S.material.datos.titulo, 'imágenes ' + document.querySelectorAll('#contenido .pagina-libro img').length, document.querySelector('#listaMateriales li.activo small') && document.querySelector('#listaMateriales li.activo small').innerText].join(' | ')`));
+    { const dir = path.join(out, 'paginas-material'); fs.rmSync(dir, { recursive: true, force: true }); global.__archivoPrueba = dir; fs.mkdirSync(dir, { recursive: true });
+      await js(`api.descargar({ materialIds: [S.material.id], formato: 'pdf', color: true })`); await js(`api.descargar({ materialIds: [S.material.id], formato: 'docx', color: true })`);
+      const html = (await require('mammoth').convertToHtml({ path: path.join(dir, fs.readdirSync(dir).find((f) => f.endsWith('.docx'))) })).value;
+      console.log('V09 PAGINAS EXPORTADAS:', fs.readdirSync(dir).join(' | '), '| Word con imagen', /<img/.test(html)); }
+    await js(`document.getElementById('btnApuntes').click()`); await wait(500);
     await js(`document.getElementById('aTodos').click(); document.getElementById('aUsar').click()`); await wait(500);
     console.log('FUENTES REUTILIZADAS:', await js(`document.querySelectorAll('#listaFuentes li').length`));
     await js(`elegirPestana('resumen'); document.getElementById('btnGenerar').click()`); await wait(2000);
@@ -209,6 +217,13 @@ app.whenReady().then(async () => {
     await js(`document.querySelectorAll('.lista-enviar input')[0].checked = true; document.getElementById('ePara').value = 'profe@cole.es'; document.getElementById('eEnviar').click()`); await wait(5000);
     console.log('ENVIAR (sin programa de correo en Linux → plan B):', await js(`document.getElementById('modalCaja').innerText.replace(/\\s+/g, ' ').slice(0, 90)`), '| mailto:', String(global.__abierto).slice(0, 60), '| contactos:', (await js(`api.correo.get()`)).contactos.join(','));
     await js(`document.querySelector('#modalCaja .btn').click()`); await wait(200);
+    // v0.9: enviar con Gmail en el navegador
+    await js(`document.getElementById('btnEnviar').click()`); await wait(400);
+    await js(`document.querySelectorAll('.lista-enviar input')[0].checked = true; document.getElementById('ePara').value = 'profe@cole.es'; document.getElementById('eVia').value = 'gmail'; document.getElementById('eVia').onchange();`); await wait(200);
+    await shot('19-enviar-gmail');
+    await js(`document.getElementById('eEnviar').click()`); await wait(4000);
+    console.log('V09 GMAIL:', String(global.__abierto).slice(0, 120), '|', await js(`document.getElementById('modalCaja').innerText.replace(/\\s+/g, ' ').slice(0, 140)`), '| carpeta:', global.__carpeta && require('path').basename(require('path').dirname(global.__carpeta)));
+    await js(`document.querySelector('#modalCaja .btn').click()`); await wait(200);
     await js(`document.querySelector('#motor [data-motor=ia]').click(); document.querySelector('#listaMateriales li[data-id]:last-child').click()`); await wait(300);
     // Examen online nuevo con la IA simulada: 15 preguntas, difícil
     await js(`document.getElementById('btnExamenOnline').click()`); await wait(400);
@@ -272,6 +287,7 @@ app.whenReady().then(async () => {
       console.log('V09 ESTA PAGINA:', r1 && r1.nombre, '| tamaño', JSON.stringify(img1.getSize()), '| ventana', JSON.stringify(vista.getOwnerBrowserWindow ? 'x' : ''));
       const r2 = await nav.webContents.executeJavaScript(`window.nav.importarVarias(5)`); await wait(600);
       const nombres = (await js(`S.fuentes.slice(${antes + 1}).map((f) => f.nombre)`));
+      console.log('V09 MATERIAL PAGINAS:', JSON.stringify((await js(`api.materiales.list(S.perfil.id)`)).filter((m) => m.tipo === 'paginas').map((m) => [m.datos.titulo, m.datos.paginas.length])));
       console.log('V09 VARIAS:', r2 && r2.nombre, '|', r2 && r2.aviso, '|', nombres.join(' / '));
       if (f1.ruta) fs.copyFileSync(f1.ruta, path.join(out, 'v09-pagina-libro.png'));
     }

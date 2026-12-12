@@ -31,7 +31,7 @@
     return mdInst.parse(String(texto || ''));
   }
 
-  const NOMBRES = { resumen: 'Resumen', esquema: 'Esquema', ejercicios: 'Hoja de ejercicios', examen: 'Examen' };
+  const NOMBRES = { resumen: 'Resumen', esquema: 'Esquema', ejercicios: 'Hoja de ejercicios', examen: 'Examen', paginas: 'Páginas del libro' };
 
   const ETIQ_JUEGO = { unir: '🔗 Unir', sopa_letras: '🔎 Sopa de letras', completar_palabra: '🔤 Completa la palabra', ordenar_frase: '🧩 Ordena la frase' };
 
@@ -95,6 +95,9 @@
       partes.push(`<section class="importante"><h3>⭐ Lo más importante</h3><ul>${d.lo_mas_importante.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></section>`);
     }
 
+    if (tipo === 'paginas') {
+      partes.push(`<section class="paginas">${(d.paginas || []).map((p, i) => `<figure class="pagina-libro"><figcaption>${i + 1}. ${esc(p.nombre)}</figcaption>${p.src ? `<img src="${p.src}" alt="${esc(p.nombre)}">` : '<div class="sin-img">Cargando la imagen…</div>'}</figure>`).join('')}</section>`);
+    }
     if (d.contenido_markdown) partes.push(`<section class="doc doc-${esc(tipo)}">${mdAHtml(d.contenido_markdown)}</section>`);
 
     for (const s of d.secciones || []) {
@@ -131,6 +134,10 @@
   // Marca de agua repetida para el modo muestra.
   const MARCA = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="360" height="220"><text x="20" y="140" transform="rotate(-25 180 110)" font-family="Arial" font-size="30" font-weight="700" fill="rgba(200,0,0,0.13)">MUESTRA · EstudIA</text></svg>');
   const CSS_IMPRESION = `
+    .pagina-libro { margin: 0 0 6mm; page-break-inside: avoid; break-inside: avoid; }
+    .pagina-libro + .pagina-libro { page-break-before: always; break-before: page; }
+    .pagina-libro figcaption { font-size: 9pt; color: #666; margin-bottom: 2mm; }
+    .pagina-libro img { display: block; max-width: 100%; max-height: 250mm; margin: 0 auto; }
     @page { size: A4; margin: 16mm 15mm 18mm 15mm; }
     * { box-sizing: border-box; }
     body { font-family: "Segoe UI", Arial, sans-serif; font-size: 11.5pt; color: #1d2433; line-height: 1.45; margin: 0; }

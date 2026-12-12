@@ -321,7 +321,14 @@ async function abrirEnviar(modoInicial) {
 Te envío el material de estudio de ${esc(S.perfil.nombre)}.
 
 Un saludo${cf.nombre ? ',\n' + esc(cf.nombre) : '.'}</textarea></label>
-      <p class="nota">Se enviará ${cf.modo === 'directo' ? `directamente desde <b>${esc(cf.email || '(falta configurar el remitente)')}</b>` : cf.modo === 'programa' ? `con <b>${esc((cf.gestor || {}).nombre || 'tu programa de correo')}</b>` : `con <b>${esc((cf.gestor || {}).mapi ? cf.gestor.nombre : cf.hayClave ? 'envío directo' : 'tu programa de correo')}</b>`}. Los padres lo pueden cambiar en ⚙ Ajustes → Correo.</p>
+      <label>Enviar con<select id="eVia">
+        <option value="gmail">Gmail (se abre en el navegador)</option>
+        <option value="outlook">Outlook.com / Hotmail (se abre en el navegador)</option>
+        <option value="yahoo">Yahoo Mail (se abre en el navegador)</option>
+        <option value="programa">Programa de correo del ordenador${cf.gestor && cf.gestor.nombre && cf.gestor.nombre !== '?' ? ` (${esc(cf.gestor.nombre)})` : ''}</option>
+        ${cf.hayClave ? `<option value="directo">Envío directo desde ${esc(cf.email)} (sin abrir nada)</option>` : ''}
+      </select></label>
+      <p class="nota" id="eViaNota"></p>
     </div>
     <p class="error" id="mErr"></p>
     <div class="acciones"><button class="btn sec" id="mNo">Cerrar</button><button class="btn sec" id="eBajar">📥 Descargar</button><button class="btn" id="eEnviar">✉ Enviar</button></div>`);
@@ -332,6 +339,18 @@ Un saludo${cf.nombre ? ',\n' + esc(cf.nombre) : '.'}</textarea></label>
   c.querySelectorAll('.lista-enviar input').forEach((i) => { i.onchange = () => { if (!tocado) eAs.value = asunto(); }; });
   c.querySelectorAll('[data-add]').forEach((b) => { b.onclick = () => { const i = c.querySelector('#ePara'); const v = i.value.split(/[,;\s]+/).filter(Boolean); if (!v.includes(b.dataset.add)) v.push(b.dataset.add); i.value = v.join(', '); }; });
   if (modoInicial === 'bajar') c.querySelector('#eCorreo').hidden = true;
+  const eVia = c.querySelector('#eVia');
+  const viaDef = cf.ultimaVia || (cf.modo === 'directo' && cf.hayClave ? 'directo' : cf.modo === 'programa' ? 'programa' : cf.webSugerido || 'gmail');
+  if ([...eVia.options].some((o) => o.value === viaDef)) eVia.value = viaDef;
+  const NOTA_VIA = {
+    gmail: 'Se abrirá Gmail en tu navegador con el mensaje ya escrito, y al lado la carpeta con los documentos: arrástralos a la ventana de Gmail para adjuntarlos y pulsa Enviar.',
+    outlook: 'Se abrirá Outlook.com en tu navegador con el mensaje ya escrito, y al lado la carpeta con los documentos: arrástralos al mensaje y pulsa Enviar.',
+    yahoo: 'Se abrirá Yahoo Mail en tu navegador con el mensaje ya escrito, y al lado la carpeta con los documentos: arrástralos al mensaje y pulsa Enviar.',
+    programa: 'Se abre tu programa de correo con los documentos ya adjuntos.',
+    directo: 'La app lo envía sola, con los documentos adjuntos.',
+  };
+  const notaVia = () => { c.querySelector('#eViaNota').textContent = NOTA_VIA[eVia.value]; };
+  eVia.onchange = notaVia; notaVia();
   const pedido = () => ({ materialIds: elegidos(), formato: c.querySelector('#eFmt').value, color: c.querySelector('#eColor').checked, conSoluciones: c.querySelector('#eSol').checked });
   const err = (t) => { c.querySelector('#mErr').textContent = t; };
   c.querySelector('#mNo').onclick = cerrarModal;
@@ -344,9 +363,10 @@ Un saludo${cf.nombre ? ',\n' + esc(cf.nombre) : '.'}</textarea></label>
     if (!elegidos().length) return err('Marca al menos un documento.');
     if (!c.querySelector('#ePara').value.trim()) return err('Escribe a quién se envía.');
     try {
-      const r = await conCarga('Preparando y enviando…', () => api.correo.enviar({ ...pedido(), para: c.querySelector('#ePara').value, asunto: eAs.value, mensaje: c.querySelector('#eMsg').value }));
+      const r = await conCarga('Preparando y enviando…', () => api.correo.enviar({ ...pedido(), via: eVia.value, para: c.querySelector('#ePara').value, asunto: eAs.value, mensaje: c.querySelector('#eMsg').value }));
       cerrarModal();
       if (r.modo === 'directo') alertaSimple('✉ Enviado', `Correo enviado con ${r.enviados} documento${r.enviados > 1 ? 's' : ''}.`);
+      else if (r.modo === 'web') alertaSimple(`✉ ${r.servicio} abierto`, `Tienes el mensaje escrito en ${r.servicio}. Arrastra a la ventana del correo ${r.adjuntos.length > 1 ? `los ${r.adjuntos.length} documentos` : 'el documento'} de la carpeta que se ha abierto (${r.adjuntos.join(', ')}) y pulsa Enviar.`);
       else if (r.modo === 'manual') alertaSimple('✉ Casi listo', 'Se ha abierto un mensaje nuevo y la carpeta con los documentos: arrástralos al mensaje para adjuntarlos y pulsa Enviar.');
       else if (r.cancelado) alertaSimple('✉ Cancelado', 'No se ha enviado el correo.');
       else alertaSimple('✉ Listo', 'Tu programa de correo tiene el mensaje con los documentos adjuntos. Si no se ha enviado solo, pulsa Enviar allí.');
@@ -508,7 +528,8 @@ async function abrirApuntes() {
     <p class="error" id="mErr"></p>
     <div class="acciones"><button class="btn sec rojo" id="aBorrar" disabled>🗑 Borrar seleccionados</button>
       <button class="btn sec solo-completo" id="aExportar" disabled title="Guarda los seleccionados en una carpeta (fotos en PNG, PDF, texto…)">📤 Exportar</button>
-      <button class="btn sec solo-completo" id="aJuntar" disabled title="Junta las fotos y textos seleccionados en un solo PDF">📑 Juntar en un PDF</button><span class="sep"></span>
+      <button class="btn sec solo-completo" id="aJuntar" disabled title="Junta las fotos y textos seleccionados en un solo PDF">📑 Juntar en un PDF</button>
+      <button class="btn sec" id="aMateriales" disabled title="Guarda las páginas capturadas seleccionadas en «Mis materiales»">📚 A Mis materiales</button><span class="sep"></span>
       <button class="btn sec" id="mNo">Cerrar</button><button class="btn" id="aUsar" disabled>Usar seleccionados</button></div>`);
   const checks = [...c.querySelectorAll('input[data-i]')];
   const elegidos = () => checks.filter((x) => x.checked).map((x) => r.lista[Number(x.dataset.i)]);
@@ -519,6 +540,13 @@ async function abrirApuntes() {
     c.querySelector('#aBorrar').textContent = sel.length ? `🗑 Borrar ${sel.length}` : '🗑 Borrar seleccionados';
     c.querySelector('#aExportar').disabled = !sel.some((a) => a.existe);
     c.querySelector('#aJuntar').disabled = !sel.some((a) => a.existe);
+    c.querySelector('#aMateriales').disabled = !sel.some((a) => a.existe && a.tipo === 'captura-guardada');
+  };
+  c.querySelector('#aMateriales').onclick = async () => {
+    try {
+      const mat = await api.apuntes.aMateriales(elegidos().filter((a) => a.existe && a.tipo === 'captura-guardada').map((a) => a.ruta));
+      await cargarMateriales(); cerrarModal(); verMaterial(S.materiales.find((x) => x.id === mat.id) || mat);
+    } catch (e) { c.querySelector('#mErr').textContent = msgError(e); }
   };
   const muestra = S.acceso && S.acceso.muestra && !S.acceso.desbloqueado;
   c.querySelectorAll('.solo-completo').forEach((el) => { el.hidden = muestra; });
@@ -554,6 +582,13 @@ async function abrirApuntes() {
     };
   };
 }
+api.onMateriales(async () => {
+  const abierto = S.material && S.material.id;
+  await cargarMateriales();
+  // Si se está viendo el material de páginas que acaba de crecer, se actualiza.
+  const m = abierto && S.materiales.find((x) => x.id === abierto);
+  if (m && m.tipo === 'paginas') verMaterial(m);
+});
 api.onFuente((f) => { if (!f.ruta || !S.fuentes.some((x) => x.ruta === f.ruta)) S.fuentes.push(f); pintarFuentes(); });
 
 function usarMaterialComoApunte(m) {
@@ -651,11 +686,11 @@ document.querySelectorAll('#pestanas .pestana').forEach((b) => { b.onclick = () 
 
 async function cargarMateriales() {
   S.materiales = await api.materiales.list(S.perfil.id);
-  const ic = { resumen: '📘', esquema: '🧭', ejercicios: '✏️', examen: '📝' };
+  const ic = { resumen: '📘', esquema: '🧭', ejercicios: '✏️', examen: '📝', paginas: '🖼️' };
   $('listaMateriales').innerHTML = S.materiales.length ? S.materiales.map((m) => {
     const ult = (m.resultados || []).slice(-1)[0];
     return `<li data-id="${m.id}" class="${S.material && S.material.id === m.id ? 'activo' : ''}"><span>${ic[m.tipo] || '📄'}</span><div class="info-mat">${esc(m.datos.titulo)}
-      <small>${m.online ? 'Examen online' : Render.NOMBRES[m.tipo] || ''}${m.config && m.config.numPreguntas ? ` (${m.datos.preguntas.length} preg., ${{ facil: 'fácil', normal: 'normal', dificil: 'difícil' }[m.config.dificultad] || 'normal'})` : ''} · ${esc(m.materia || m.datos.materia || '')} · ${new Date(m.creado).toLocaleDateString('es-ES')}${ult ? ` · última nota ${ult.nota}` : ''}${m.motor === 'local' ? ' · <span class="tag-local">sin IA</span>' : m.coste != null ? ` · ${costeTxt(m.coste)}` : ''}</small></div>
+      ${m.tipo === 'paginas' ? `<small>${(m.datos.paginas || []).length} página${(m.datos.paginas || []).length === 1 ? '' : 's'} capturada${(m.datos.paginas || []).length === 1 ? '' : 's'} · ${new Date(m.creado).toLocaleDateString('es-ES')}</small>` : `<small>${m.online ? 'Examen online' : Render.NOMBRES[m.tipo] || ''}${m.config && m.config.numPreguntas ? ` (${m.datos.preguntas.length} preg., ${{ facil: 'fácil', normal: 'normal', dificil: 'difícil' }[m.config.dificultad] || 'normal'})` : ''} · ${esc(m.materia || m.datos.materia || '')} · ${new Date(m.creado).toLocaleDateString('es-ES')}${ult ? ` · última nota ${ult.nota}` : ''}${m.motor === 'local' ? ' · <span class="tag-local">sin IA</span>' : m.coste != null ? ` · ${costeTxt(m.coste)}` : ''}</small>`}</div>
       <button class="x" data-quitar-mat="${m.id}" title="Quitar de la lista">✖</button></li>`;
   }).join('') : '<li class="nota">Aún no hay materiales.</li>';
   $('listaMateriales').querySelectorAll('li[data-id]').forEach((li) => {
@@ -679,6 +714,13 @@ function verMaterial(m) {
   $('btnMejorar').hidden = muestra || !(m.tipo === 'resumen' || m.tipo === 'esquema') || m.motor === 'local';
   $('btnExamenOnline').hidden = !hayPreg;
   $('expSol').parentElement.hidden = !hayPreg;
+  // Páginas del libro: las imágenes se piden aparte (pueden ser muchas).
+  if (m.tipo === 'paginas') {
+    api.materiales.imagenes(m.id).then((paginas) => {
+      if (S.material !== m) return;
+      $('contenido').innerHTML = Render.materialHTML({ ...m, datos: { ...m.datos, paginas } }, { alumno: S.perfil.nombre });
+    }).catch(() => {});
+  }
 }
 
 async function exportar(formato) {
