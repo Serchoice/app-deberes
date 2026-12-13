@@ -115,7 +115,7 @@ async function abrirAjustes(primeraVez) {
       <label style="flex:1">He recargado ($)<input id="mRecarga" type="text" inputmode="decimal" placeholder="Ej.: 10"></label>
       <label style="flex:1">Avisar si quedan menos de ($)<input id="mAviso" type="text" inputmode="decimal" value="${String(sa.aviso).replace('.', ',')}"></label></div>
     <hr><h2>⏰ Descansos, ✉ correo y 🧠 calidad</h2>
-    <div class="fila"><button class="btn sec" id="mDescansos">⏰ Configurar descansos</button><button class="btn sec" id="mCorreo">✉ Configurar correo</button><button class="btn sec" id="mCalidad">🧠 Calidad de la IA y consumo</button></div>
+    <div class="fila"><button class="btn sec" id="mDescansos">⏰ Configurar descansos</button><button class="btn sec" id="mCorreo">✉ Configurar correo</button><button class="btn sec" id="mCalidad">🧠 Calidad de la IA y consumo</button><button class="btn sec" id="mVoz">🎬 Voz de los vídeos</button></div>
     <hr><h2>Cambiar la clave del programa</h2>
     <input type="password" id="mAct" placeholder="Clave actual">
     <input type="password" id="mNue" placeholder="Clave nueva">
@@ -126,6 +126,7 @@ async function abrirAjustes(primeraVez) {
   c.querySelector('#mDescansos').onclick = () => abrirDescansos();
   c.querySelector('#mCorreo').onclick = () => abrirCorreo();
   c.querySelector('#mCalidad').onclick = () => abrirCalidad();
+  c.querySelector('#mVoz').onclick = () => abrirVoz();
   c.querySelector('#mSi').onclick = async () => {
     try {
       const k = c.querySelector('#mApi').value.trim();
@@ -492,6 +493,7 @@ function actualizarModo() {
   if (S.pestana) elegirPestana(muestra && !S.acceso.tiposMuestra.includes(S.pestana) ? 'resumen' : S.pestana);
   $('btnExamenOnline').disabled = muestra;
   // Modo muestra: no se puede sacar ningún documento de la app.
+  if (muestra) $('btnMP4').hidden = true;
   ['btnPDF', 'btnWord', 'btnBajar', 'btnEnviar'].forEach((id) => { $(id).hidden = muestra; });
   document.querySelectorAll('.solo-completo').forEach((el) => { el.hidden = muestra; });
 }
@@ -621,6 +623,7 @@ const PESTANAS = {
   esquema: { boton: '🧭 Hacer el esquema', nota: 'Las ideas principales del tema organizadas en un esquema.', infantil: true, preg: false },
   ejercicios: { boton: '🎯 Empezar los ejercicios', nota: 'Ejercicios para hacer en el ordenador, con corrección al momento. También se guardan para imprimir.', infantil: false, preg: true, online: true },
   examen: { boton: '📝 Hacer el examen', nota: 'Un examen para imprimir (con o sin soluciones) o para hacer en el ordenador.', infantil: false, preg: true },
+  video: { boton: '🎬 Hacer el vídeo', nota: 'Un vídeo con animaciones y una voz que explica el tema, con una pregunta de repaso. Se guarda en MP4 para verlo en el ordenador, la tablet o el móvil.', infantil: true, preg: false, video: true },
 };
 function elegirPestana(t) {
   if (!PESTANAS[t]) t = 'resumen';
@@ -630,6 +633,8 @@ function elegirPestana(t) {
   $('pestanaNota').textContent = P.nota;
   $('filaInfantil').hidden = !P.infantil;
   $('opcionesPreg').hidden = !P.preg;
+  $('opcionesVideo').hidden = !P.video;
+  if (P.video) pintarNotaVoz();
   $('filaDesordenar').hidden = !P.online;
   $('btnGenerar').dataset.tipo = t;
   $('btnGenerar').textContent = P.boton;
@@ -650,7 +655,7 @@ document.querySelectorAll('#pestanas .pestana').forEach((b) => { b.onclick = () 
     const usadas = S.fuentes.filter((f) => !f.apagada);
     if (!usadas.length) { $('genError').textContent = S.fuentes.length ? 'Marca ✔ al menos un apunte de la lista.' : 'Primero añade tus apuntes (paso 1) o abre un material de «Mis materiales».'; return; }
     const tipo = b.dataset.tipo;
-    $('cargandoTexto').textContent = { resumen: 'Preparando tu resumen…', esquema: 'Haciendo el esquema…', ejercicios: 'Inventando ejercicios…', examen: 'Preparando el examen…' }[tipo]
+    $('cargandoTexto').textContent = { resumen: 'Preparando tu resumen…', esquema: 'Haciendo el esquema…', ejercicios: 'Inventando ejercicios…', examen: 'Preparando el examen…', video: 'Preparando el vídeo…' }[tipo]
       + (prefsExamen().motor === 'local' && usadas.some((f) => f.tipo === 'captura' || f.tipo === 'captura-guardada' || /\.(jpe?g|png|webp)$/i.test(f.nombre)) ? ' (leyendo las fotos, tarda un poco)' : '');
     $('cargando').hidden = false;
     try {
@@ -662,6 +667,7 @@ document.querySelectorAll('#pestanas .pestana').forEach((b) => { b.onclick = () 
           infantil: PESTANAS[tipo] && PESTANAS[tipo].infantil ? $('optInfantil').checked : false,
           juegos: tipo === 'ejercicios' || tipo === 'examen' ? $('optJuegos').checked : false,
           materia: $('materia').value, indicaciones: $('indicaciones').value.trim(),
+          ...(tipo === 'video' ? { duracion: $('durVideo').value } : {}),
           ...(tipo === 'ejercicios' || tipo === 'examen' ? { numPreguntas: Number($('numPreg').value), dificultad: $('dificultad').value, tiposPregunta: $('tiposPreg').value } : {}),
         },
       });
@@ -672,6 +678,7 @@ document.querySelectorAll('#pestanas .pestana').forEach((b) => { b.onclick = () 
         $('ultimoCoste').hidden = false;
         $('ultimoCoste').textContent = `Esto ha costado aprox. ${costeTxt(mat.coste)}${S.acceso.saldo.recargado > 0 ? `. Quedan unos ${dolares(Math.max(0, S.acceso.saldo.restante))}.` : '.'}`;
       }
+      if (mat.aviso) $('ultimoCoste').textContent += ` ${mat.aviso}`;
       await cargarMateriales();
       verMaterial(mat);
       Sonidos.campana();
@@ -686,11 +693,11 @@ document.querySelectorAll('#pestanas .pestana').forEach((b) => { b.onclick = () 
 
 async function cargarMateriales() {
   S.materiales = await api.materiales.list(S.perfil.id);
-  const ic = { resumen: '📘', esquema: '🧭', ejercicios: '✏️', examen: '📝', paginas: '🖼️' };
+  const ic = { resumen: '📘', esquema: '🧭', ejercicios: '✏️', examen: '📝', paginas: '🖼️', video: '🎬' };
   $('listaMateriales').innerHTML = S.materiales.length ? S.materiales.map((m) => {
     const ult = (m.resultados || []).slice(-1)[0];
     return `<li data-id="${m.id}" class="${S.material && S.material.id === m.id ? 'activo' : ''}"><span>${ic[m.tipo] || '📄'}</span><div class="info-mat">${esc(m.datos.titulo)}
-      ${m.tipo === 'paginas' ? `<small>${(m.datos.paginas || []).length} página${(m.datos.paginas || []).length === 1 ? '' : 's'} capturada${(m.datos.paginas || []).length === 1 ? '' : 's'} · ${new Date(m.creado).toLocaleDateString('es-ES')}</small>` : `<small>${m.online ? 'Examen online' : Render.NOMBRES[m.tipo] || ''}${m.config && m.config.numPreguntas ? ` (${m.datos.preguntas.length} preg., ${{ facil: 'fácil', normal: 'normal', dificil: 'difícil' }[m.config.dificultad] || 'normal'})` : ''} · ${esc(m.materia || m.datos.materia || '')} · ${new Date(m.creado).toLocaleDateString('es-ES')}${ult ? ` · última nota ${ult.nota}` : ''}${m.motor === 'local' ? ' · <span class="tag-local">sin IA</span>' : m.coste != null ? ` · ${costeTxt(m.coste)}` : ''}</small>`}</div>
+      ${m.tipo === 'paginas' ? `<small>${(m.datos.paginas || []).length} página${(m.datos.paginas || []).length === 1 ? '' : 's'} capturada${(m.datos.paginas || []).length === 1 ? '' : 's'} · ${new Date(m.creado).toLocaleDateString('es-ES')}</small>` : `<small>${m.online ? 'Examen online' : Render.NOMBRES[m.tipo] || ''}${m.tipo === 'video' && m.datos.video ? ` (${duracionTxt(m.datos.video.segundos)})` : ''}${m.config && m.config.numPreguntas ? ` (${m.datos.preguntas.length} preg., ${{ facil: 'fácil', normal: 'normal', dificil: 'difícil' }[m.config.dificultad] || 'normal'})` : ''} · ${esc(m.materia || m.datos.materia || '')} · ${new Date(m.creado).toLocaleDateString('es-ES')}${ult ? ` · última nota ${ult.nota}` : ''}${m.motor === 'local' ? ' · <span class="tag-local">sin IA</span>' : m.coste != null ? ` · ${costeTxt(m.coste)}` : ''}</small>`}</div>
       <button class="x" data-quitar-mat="${m.id}" title="Quitar de la lista">✖</button></li>`;
   }).join('') : '<li class="nota">Aún no hay materiales.</li>';
   $('listaMateriales').querySelectorAll('li[data-id]').forEach((li) => {
@@ -713,6 +720,7 @@ function verMaterial(m) {
   const muestra = S.acceso && S.acceso.muestra && !S.acceso.desbloqueado;
   $('btnMejorar').hidden = muestra || !(m.tipo === 'resumen' || m.tipo === 'esquema') || m.motor === 'local';
   $('btnExamenOnline').hidden = !hayPreg;
+  pintarVideo(m, muestra);
   $('expSol').parentElement.hidden = !hayPreg;
   // Páginas del libro: las imágenes se piden aparte (pueden ser muchas).
   if (m.tipo === 'paginas') {
@@ -729,6 +737,9 @@ async function exportar(formato) {
   } catch (e) { alertaSimple('No se pudo exportar', msgError(e)); }
 }
 $('btnPDF').onclick = () => exportar('pdf');
+$('btnMP4').onclick = async () => {
+  try { await api.video.guardar(S.material.id); } catch (e) { alertaSimple('No se pudo guardar el vídeo', msgError(e)); }
+};
 $('btnMejorar').onclick = () => abrirMejorar();
 $('btnBajar').onclick = () => abrirEnviar('bajar');
 $('btnEnviar').onclick = () => abrirEnviar('correo');
@@ -1174,3 +1185,64 @@ async function final() {
 
 speechSynthesis.getVoices();
 iniciar();
+
+// ======================= VÍDEOS DE ESTUDIO =======================
+const duracionTxt = (s) => `${Math.floor((s || 0) / 60)}:${String(Math.round((s || 0) % 60)).padStart(2, '0')}`;
+const NOMBRE_VOZ = { piper: 'la voz gratis incluida en la app (funciona sin Internet)', google: 'una voz de Google (más natural; usa su clave)' };
+function pintarNotaVoz() {
+  const motor = (S.acceso && S.acceso.vozVideo) || 'piper';
+  $('notaVozVideo').textContent = `Voz: ${NOMBRE_VOZ[motor] || NOMBRE_VOZ.piper}. Los padres la pueden cambiar en ⚙ Ajustes → Voz de los vídeos. Hacer el vídeo tarda uno o dos minutos.`;
+}
+api.onVideoProgreso((p) => { if (p && p.texto && !$('cargando').hidden) $('cargandoTexto').textContent = `🎬 ${p.texto}`; });
+
+async function pintarVideo(m, muestra) {
+  const esVideo = !!m && m.tipo === 'video';
+  $('videoCaja').hidden = !esVideo; $('btnMP4').hidden = !esVideo || muestra;
+  const pl = $('videoPlayer');
+  if (!esVideo) { pl.pause(); pl.removeAttribute('src'); pl.removeAttribute('poster'); pl.load(); return; }
+  const v = await api.materiales.video(m.id).catch(() => null);
+  if (S.material !== m) return;
+  if (!v) { $('videoCaja').hidden = true; $('btnMP4').hidden = true; return; }
+  if (v.portada) pl.poster = v.portada; else pl.removeAttribute('poster');
+  pl.src = v.url;
+}
+
+async function abrirVoz() {
+  const v = await api.voz.get();
+  const c = modal(`<h2>🎬 Voz de los vídeos</h2>
+    <label class="voz-opcion"><input type="radio" name="vMotor" value="piper" ${v.motor !== 'google' ? 'checked' : ''}> <b>Voz incluida (gratis, sin Internet)</b> ${v.incluida ? '' : '<small class="error">— no se encuentra en esta instalación</small>'}<br>
+      <small>Voz de mujer en español de España. Se entiende bien, aunque suena algo menos natural.</small></label>
+    <label class="voz-opcion"><input type="radio" name="vMotor" value="google" ${v.motor === 'google' ? 'checked' : ''}> <b>Voz de Google (más natural)</b><br>
+      <small>Necesita Internet y una clave de Google Cloud con la API «Cloud Text-to-Speech» activada. Google regala 1 millón de letras al mes (un vídeo de 4 minutos usa unas 3.500). Después cuesta unos 30 $ por millón de letras (Chirp 3 HD) o 16 $ (Neural2).</small></label>
+    <div id="vGoogle">
+      <label>Voz<select id="vVoz">${v.voces.map((x) => `<option value="${esc(x.id)}" ${x.id === v.vozGoogle ? 'selected' : ''}>${esc(x.nombre)}</option>`).join('')}</select></label>
+      <label>Clave de Google ${v.hayClave ? '<small>(guardada)</small>' : ''}<input type="password" id="vClave" placeholder="${v.hayClave ? 'Solo si quieres cambiarla' : 'AIza...'}"></label>
+      <p class="nota">Se consigue en console.cloud.google.com → APIs y servicios → Credenciales → Crear clave de API (activa antes «Cloud Text-to-Speech API»). Se guarda cifrada en este ordenador.
+      Letras usadas este mes con Google: <b>${Number(v.usoMes || 0).toLocaleString('es-ES')}</b>.</p>
+    </div>
+    <div class="fila"><button class="btn sec" id="vProbar">▶ Probar la voz</button> <span class="nota" id="vEstado"></span></div>
+    <p class="error" id="mErr"></p>
+    <div class="acciones"><button class="btn sec" id="mNo">Volver</button><button class="btn" id="mSi">Guardar</button></div>`);
+  const motor = () => c.querySelector('input[name=vMotor]:checked').value;
+  const pintar = () => { c.querySelector('#vGoogle').hidden = motor() !== 'google'; };
+  c.querySelectorAll('input[name=vMotor]').forEach((r) => { r.onchange = pintar; }); pintar();
+  c.querySelector('#mNo').onclick = () => abrirAjustes();
+  c.querySelector('#vProbar').onclick = async () => {
+    c.querySelector('#mErr').textContent = ''; c.querySelector('#vEstado').textContent = 'Preparando…';
+    try {
+      const r = await api.voz.probar({ motor: motor(), vozGoogle: c.querySelector('#vVoz').value, clave: c.querySelector('#vClave').value });
+      const bytes = Uint8Array.from(atob(r.wav), (ch) => ch.charCodeAt(0));
+      const audio = new Audio(URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' })));
+      await audio.play();
+      c.querySelector('#vEstado').textContent = r.aviso || '🔊 ¿Se oye bien?';
+    } catch (e) { c.querySelector('#vEstado').textContent = ''; c.querySelector('#mErr').textContent = msgError(e); }
+  };
+  c.querySelector('#mSi').onclick = async () => {
+    try {
+      await api.voz.guardar({ motor: motor(), vozGoogle: c.querySelector('#vVoz').value, clave: c.querySelector('#vClave').value });
+      S.acceso = await api.acceso.estado();
+      if (S.pestana === 'video') pintarNotaVoz();
+      abrirAjustes();
+    } catch (e) { c.querySelector('#mErr').textContent = msgError(e); }
+  };
+}

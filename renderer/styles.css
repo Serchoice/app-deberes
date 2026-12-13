@@ -206,8 +206,8 @@ textarea { width: 100%; font: inherit; border: 1.5px solid #ccd3e6; border-radiu
 .historial { margin: 4px 0 8px; padding-left: 20px; font-size: 14px; }
 
 /* Pestañas de «¿Qué quieres preparar?» */
-.pestanas { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 14px 0 0; }
-.pestana { border: 2px solid var(--borde, #d9def0); border-bottom: 0; border-radius: 12px 12px 0 0; background: #f3f5fb; padding: 10px 4px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; color: inherit; }
+.pestanas { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; margin: 14px 0 0; }
+.pestana { border: 2px solid var(--borde, #d9def0); border-bottom: 0; border-radius: 12px 12px 0 0; background: #f3f5fb; padding: 10px 2px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; color: inherit; }
 .pestana.activa { background: #fff; border-color: var(--primario, #6c4cf0); color: var(--primario, #6c4cf0); }
 .pestana:disabled { opacity: .45; cursor: not-allowed; }
 .panel-pestana { border: 2px solid var(--primario, #6c4cf0); border-radius: 0 0 12px 12px; padding: 12px 14px 14px; background: #fff; margin-bottom: 8px; }
@@ -218,3 +218,7 @@ textarea { width: 100%; font: inherit; border: 1.5px solid #ccd3e6; border-radiu
 .pagina-libro figcaption { font-size: 13px; color: #666; margin-bottom: 6px; }
 .pagina-libro img { display: block; max-width: 100%; border: 1px solid #e3e6f0; border-radius: 6px; }
 .pagina-libro .sin-img { padding: 30px; text-align: center; color: #999; background: #f5f6fa; border-radius: 6px; }
+/* Vídeos de estudio */
+.video-caja { margin: 0 0 12px; background: #111; border-radius: 12px; overflow: hidden; }
+.video-caja video { display: block; width: 100%; max-height: 62vh; background: #000; }
+.voz-opcion { display: block; margin: 6px 0; }

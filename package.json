@@ -1,7 +1,7 @@
 {
   "name": "estudia-sergio-moral",
   "productName": "EstudIA - Sello Sergio Moral",
-  "version": "0.9.1",
+  "version": "0.10.0",
   "description": "App de estudio para Windows: resúmenes, esquemas, ejercicios y exámenes adaptados a la edad del alumno. Sello Sergio Moral.",
   "author": "Sergio Moral",
   "license": "UNLICENSED",
@@ -11,7 +11,8 @@
     "start": "electron .",
     "test": "node --test test/unit.test.js",
     "dist:win": "electron-builder --win nsis portable",
-    "dist:win-dir": "electron-builder --win dir"
+    "dist:win-dir": "electron-builder --win dir",
+    "preparar-voz": "node scripts/preparar-voz.js"
   },
   "build": {
     "appId": "es.sergiomoral.estudia",
@@ -40,7 +41,17 @@
     "asarUnpack": [
       "node_modules/tesseract.js/**",
       "node_modules/tesseract.js-core/**",
-      "node_modules/@tesseract.js-data/**"
+      "node_modules/@tesseract.js-data/**",
+      "node_modules/ffmpeg-static/**"
+    ],
+    "extraResources": [
+      {
+        "from": "recursos",
+        "to": "recursos",
+        "filter": [
+          "**/*"
+        ]
+      }
     ]
   },
   "dependencies": {
@@ -48,6 +59,7 @@
     "@tesseract.js-data/eng": "^1.0.0",
     "@tesseract.js-data/spa": "^1.0.0",
     "docx": "^9.16.2",
+    "ffmpeg-static": "^5.3.0",
     "mammoth": "^1.13.1",
     "marked": "^18.4.1",
     "nodemailer": "^8.0.11",

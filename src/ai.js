@@ -353,6 +353,21 @@ async function mejorarMaterial({ apiKey, perfil, tipo, datos, instruccion, bloqu
   };
 }
 
+// ---------- Vídeos de estudio: guion por escenas ----------
+async function generarGuion({ apiKey, perfil, bloques, opciones = {} }) {
+  const G = require('./video-guion');
+  const client = crearCliente(apiKey);
+  const effort = ESFUERZOS.includes(opciones.esfuerzo) ? opciones.esfuerzo : ESFUERZO_DEF;
+  const r = await pedirJSON(client, {
+    model: MODELO,
+    max_tokens: 32000,
+    system: G.systemPromptGuion(perfil, opciones),
+    output_config: { effort, format: { type: 'json_schema', schema: G.ESQUEMA_GUION } },
+    messages: [{ role: 'user', content: [...bloques, { type: 'text', text: G.peticionGuion(opciones) }] }],
+  });
+  return { ...r, guion: G.limpiarGuion(r.datos) };
+}
+
 // Comprueba con Anthropic qué modelo es el identificador que usa la app.
 async function comprobarModelo(apiKey) {
   const client = crearCliente(apiKey);
@@ -393,6 +408,6 @@ function traducirError(e) {
 }
 
 module.exports = {
-  numPreguntas, generarMaterial, mejorarMaterial, aplicarCambios, comprobarModelo, costeDeUso, PRECIOS, ESQUEMA, ESQUEMA_DOC, ESQUEMA_MEJORA,
+  numPreguntas, generarMaterial, generarGuion, mejorarMaterial, aplicarCambios, comprobarModelo, costeDeUso, PRECIOS, ESQUEMA, ESQUEMA_DOC, ESQUEMA_MEJORA,
   systemPrompt, systemPromptDoc, peticion, normaliza, limpiar, MODELO, ESFUERZOS, ESFUERZO_DEF, MAX_TOKENS,
 };

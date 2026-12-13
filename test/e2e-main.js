@@ -306,6 +306,59 @@ app.whenReady().then(async () => {
       const txtPdf = await require('../src/leer').leerFuente(fPdf).then((r) => r.texto).catch((e) => 'ERR ' + e.message);
       console.log('V08 PAGINA ENTERA PDF:', rPdf && rPdf.nombre, '| aviso:', rPdf && rPdf.aviso ? 'sí' : 'no', '| tiene el final:', /FINAL DE LA P/.test(txtPdf), '| apartado 40:', /Apartado 40/.test(txtPdf));
     }
+    // v0.10: vídeos de estudio (guion con IA simulada y sin IA, voz incluida, MP4)
+    {
+      const esperar = async (max = 300) => { for (let i = 0; i < max * 2; i++) { await wait(500); if (await js(`document.getElementById('cargando').hidden`)) return true; } return false; };
+      require('electron').dialog.showSaveDialog = async () => ({ canceled: false, filePath: path.join(out, 'v10-video-guardado.mp4') });
+      await js(`api.acceso.entrar('1234').then(async () => { S.acceso = await api.acceso.estado(); actualizarModo(); })`); await wait(300);
+      await js(`S.fuentes = [{ tipo: 'archivo', ruta: ${JSON.stringify(path.join(__dirname, 'texto-ejemplo.txt'))}, nombre: 'energia.txt' }]; pintarFuentes(); document.querySelector('#motor [data-motor=ia]').click(); elegirPestana('video'); document.getElementById('durVideo').value = 'corto';`);
+      await shot('v10-1-pestana-video');
+      console.log('V10 PESTAÑA VIDEO: duración visible', await js(`!document.getElementById('opcionesVideo').hidden`), '| preguntas ocultas', await js(`document.getElementById('opcionesPreg').hidden`), '|', await js(`document.getElementById('notaVozVideo').innerText.slice(0, 60)`));
+      ultimaPeticion = null;
+      await js(`document.getElementById('btnGenerar').click()`); await wait(1500);
+      console.log('V10 PROGRESO:', await js(`document.getElementById('cargandoTexto').innerText`));
+      await shot('v10-2-haciendo-video');
+      console.log('V10 TERMINA:', await esperar(), '|', await js(`document.getElementById('genError').innerText`) || 'sin error');
+      const mv = await js(`S.material`);
+      console.log('V10 VIDEO CON IA:', mv.tipo, '|', mv.datos.titulo, '|', mv.datos.video.segundos, 's |', Math.round(mv.datos.video.bytes / 1024), 'KB | voz', mv.datos.video.voz, '| existe', fs.existsSync(mv.datos.video.ruta),
+        '| esquema pedido', !!(ultimaPeticion && JSON.stringify(ultimaPeticion.output_config).includes('"escenas"')), '| coste', mv.coste, '|', await js(`document.getElementById('ultimoCoste').innerText`));
+      fs.copyFileSync(mv.datos.video.ruta, path.join(out, 'v10-video-con-ia.mp4'));
+      await wait(1500);
+      console.log('V10 REPRODUCTOR:', await js(`[document.getElementById('videoCaja').hidden, document.getElementById('videoPlayer').readyState, Math.round(document.getElementById('videoPlayer').duration), !document.getElementById('btnMP4').hidden].join(' | ')`));
+      console.log('V10 LISTA:', await js(`document.querySelector('#listaMateriales li.activo').innerText.replace(/\s+/g, ' ')`));
+      await js(`document.getElementById('videoPlayer').currentTime = 25`); await wait(1000);
+      await shot('v10-3-video-en-la-app');
+      await js(`document.getElementById('btnMP4').click()`); await wait(1000);
+      console.log('V10 GUARDAR MP4:', fs.existsSync(path.join(out, 'v10-video-guardado.mp4')), '| carpeta abierta', path.basename(global.__carpeta || ''));
+      // Descargar: el MP4 y su guion en PDF
+      global.__archivoPrueba = path.join(out, 'v10-descargas'); fs.rmSync(global.__archivoPrueba, { recursive: true, force: true }); fs.mkdirSync(global.__archivoPrueba, { recursive: true });
+      await js(`api.descargar({ materialIds: [S.material.id], formato: 'pdf', color: true, conSoluciones: false })`);
+      console.log('V10 DESCARGAR:', fs.readdirSync(global.__archivoPrueba).join(' | '));
+      // Sin IA (gratis)
+      await js(`document.querySelector('#motor [data-motor=local]').click(); S.fuentes = [{ tipo: 'archivo', ruta: ${JSON.stringify(path.join(__dirname, 'texto-ejemplo.txt'))}, nombre: 'energia.txt' }]; pintarFuentes(); elegirPestana('video'); document.getElementById('durVideo').value = 'medio'; document.getElementById('btnGenerar').click()`);
+      await wait(1000);
+      console.log('V10 SIN IA TERMINA:', await esperar(), '|', await js(`document.getElementById('genError').innerText`) || 'sin error');
+      const ms = await js(`S.material`);
+      console.log('V10 VIDEO SIN IA:', ms.tipo, '|', ms.datos.titulo, '|', ms.datos.video.segundos, 's | escenas', ms.datos.guion.escenas.map((e) => e.tipo).join(','), '| motor', ms.motor, '|', await js(`document.getElementById('ultimoCoste').innerText`));
+      fs.copyFileSync(ms.datos.video.ruta, path.join(out, 'v10-video-sin-ia.mp4'));
+      await wait(1200); await shot('v10-4-video-sin-ia');
+      // Borrar el material borra también su MP4
+      const rutaSinIA = ms.datos.video.ruta;
+      await js(`api.materiales.borrarVarios([S.material.id])`);
+      console.log('V10 BORRAR: mp4 borrado', !fs.existsSync(rutaSinIA));
+      // Ajustes: voz de los vídeos (zona de padres)
+      await js(`document.querySelector('#principal [data-ajustes]').click()`); await wait(400);
+      if (await js(`!!document.getElementById('mClave')`)) { await js(`document.getElementById('mClave').value='1234'; document.getElementById('mSi').click()`); await wait(600); }
+      await js(`document.getElementById('mVoz').click()`); await wait(500);
+      await js(`document.querySelector('input[name=vMotor][value=google]').click(); document.querySelector('input[name=vMotor][value=google]').onchange()`); await wait(200);
+      await shot('v10-5-ajustes-voz');
+      await js(`document.getElementById('mSi').click()`); await wait(400);
+      console.log('V10 GOOGLE SIN CLAVE:', await js(`document.getElementById('mErr').innerText`));
+      console.log('V10 PROBAR VOZ INCLUIDA:', await js(`api.voz.probar({ motor: 'piper' }).then((r) => r.motor + ' ' + Math.round(atob(r.wav).length / 1024) + ' KB', (e) => 'ERROR ' + e.message)`));
+      await js(`document.getElementById('mNo').click()`); await wait(400);
+      await js(`cerrarZonaPadres()`);
+      console.log('V10 MUESTRA: vídeo fuera del modo muestra', await js(`!S.acceso.tiposMuestra.includes('video')`));
+    }
   } catch (e) { console.error('E2E FALLO', e); process.exitCode = 1; }
   app.quit();
 });

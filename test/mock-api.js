@@ -20,7 +20,9 @@ module.exports = function arrancar(onBody) {
       };
       const props = JSON.stringify((b.output_config && b.output_config.format && b.output_config.format.schema) || {});
       let salida = datos;
-      if (props.includes('"cambios"')) {
+      if (props.includes('"escenas"')) {
+        salida = require('./guion-ejemplo');
+      } else if (props.includes('"cambios"')) {
         salida = { cambios: [{ accion: 'insertar_despues', buscar: 'Los seres vivos nacen, crecen, se reproducen y mueren.', texto: '\n\n*Ejemplo:* una planta de judías nace de una semilla.' }], contenido_completo: '', lo_mas_importante: [], explicacion: 'He añadido un ejemplo.' };
       } else if (props.includes('contenido_markdown')) {
         salida = { titulo: 'Los seres vivos', materia: 'Ciencias', nivel: '5º', lo_mas_importante: ['Los seres vivos realizan las funciones vitales'],

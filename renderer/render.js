@@ -31,7 +31,7 @@
     return mdInst.parse(String(texto || ''));
   }
 
-  const NOMBRES = { resumen: 'Resumen', esquema: 'Esquema', ejercicios: 'Hoja de ejercicios', examen: 'Examen', paginas: 'Páginas del libro' };
+  const NOMBRES = { resumen: 'Resumen', esquema: 'Esquema', ejercicios: 'Hoja de ejercicios', examen: 'Examen', paginas: 'Páginas del libro', video: 'Vídeo para estudiar' };
 
   const ETIQ_JUEGO = { unir: '🔗 Unir', sopa_letras: '🔎 Sopa de letras', completar_palabra: '🔤 Completa la palabra', ordenar_frase: '🧩 Ordena la frase' };
 

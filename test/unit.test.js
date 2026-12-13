@@ -342,3 +342,115 @@ test('v0.9 OCR: fuera las líneas poco fiables y los avisos legales', () => {
   assert.equal(lineaFiable({ words: [w('TR', 40), w('Ty', 35), w('Petr', 50), w('7%', 30)] }), null);
   assert.equal(lineaFiable({ words: [w('Los', 95), w('materiales', 95), w('están', 95), w('protegidos', 95), w('por', 95), w('derechos', 95), w('de', 95), w('autor', 95)] }), null);
 });
+
+// ---------- v0.10: vídeos de estudio ----------
+const VG = require('../src/video-guion');
+const Voz = require('../src/voz');
+const Video = require('../src/video');
+
+test('vídeo: el guion se limpia y siempre tiene portada y final', () => {
+  const g = VG.limpiarGuion({ titulo: '🌱 Las plantas', materia: 'Ciencias', lo_mas_importante: ['Fabrican su alimento'], escenas: [
+    { tipo: 'lista', titulo: 'Ideas 🌿', emoji: '🌿 hoja', locucion: '', encabezados: [], pregunta: '', opciones: [], respuesta: '', locucion_respuesta: '',
+      elementos: [{ texto: 'Son autótrofas ✅', emoji: '🌱', lado: '', locucion: 'Fabrican su alimento con CO₂ y luz (fotosíntesis).' }] },
+    { tipo: 'pregunta', titulo: 'Pregunta', emoji: '🧠', locucion: '', encabezados: [], elementos: [], pregunta: '¿Qué gas sueltan?', opciones: ['Nitrógeno', 'Hidrógeno'], respuesta: 'oxígeno', locucion_respuesta: '' },
+    { tipo: 'pregunta', titulo: 'Sin respuesta', emoji: '', locucion: '', encabezados: [], elementos: [], pregunta: '¿?', opciones: [], respuesta: '', locucion_respuesta: '' },
+    { tipo: 'comparar', titulo: 'Sin encabezados', emoji: '', locucion: '', encabezados: ['Solo uno'], pregunta: '', opciones: [], respuesta: '', locucion_respuesta: '', elementos: [{ texto: 'a', emoji: '', lado: 'izquierda', locucion: 'a' }] },
+  ] });
+  assert.equal(g.titulo, 'Las plantas');
+  assert.equal(g.escenas[0].tipo, 'portada');
+  assert.equal(g.escenas[g.escenas.length - 1].tipo, 'final');
+  const lista = g.escenas.find((e) => e.tipo === 'lista' && e.titulo === 'Ideas');
+  assert.equal(lista.emoji, '🌿');
+  assert.equal(lista.elementos[0].texto, 'Son autótrofas');
+  assert.match(lista.elementos[0].locucion, /dióxido de carbono/);
+  assert.doesNotMatch(lista.elementos[0].locucion, /[()]/);
+  const q = g.escenas.find((e) => e.tipo === 'pregunta');
+  assert.ok(q.opciones.includes(q.respuesta), 'la respuesta está entre las opciones');
+  assert.ok(q.locucion && q.locucion_respuesta);
+  assert.equal(g.escenas.filter((e) => e.tipo === 'pregunta').length, 1, 'se quita la pregunta sin respuesta');
+  assert.equal(g.escenas.find((e) => e.titulo === 'Sin encabezados').tipo, 'lista', 'comparar sin dos encabezados pasa a lista');
+});
+
+test('vídeo: texto para la voz sin símbolos ni emojis', () => {
+  assert.equal(VG.textoParaVoz('Agua + luz → alimento 🌱'), 'Agua más luz, alimento');
+  assert.equal(VG.textoParaVoz('El 50 % del H₂O'), 'El 50 por ciento del agua');
+  assert.equal(VG.textoParaVoz('**Clorofila** (verde)'), 'Clorofila, verde,');
+});
+
+test('vídeo: guion sin IA a partir del resumen local, y hoja de estudio', () => {
+  const datos = { titulo: 'La energía', materia: '', lo_mas_importante: ['La energía produce cambios.', 'No se crea ni se destruye.'],
+    secciones: [{ titulo: 'Qué es la energía', texto: 'x', puntos_clave: ['La energía es la capacidad que tienen los cuerpos para producir cambios.', 'Se transforma.'] },
+      { titulo: 'Fuentes', texto: 'y', puntos_clave: ['Las fuentes renovables no se agotan, como el sol y el viento, y las no renovables sí.'] }],
+    vocabulario: [{ termino: 'Energía', definicion: 'capacidad de producir cambios' }, { termino: 'Fuente', definicion: 'recurso del que sale energía' }] };
+  const preg = [{ tipo: 'opcion_multiple', enunciado: '¿Qué es la energía?', opciones: ['Una fuerza', 'La capacidad de producir cambios'], respuesta_correcta: 'La capacidad de producir cambios' }];
+  const g = VG.guionSinIA(datos, preg, { duracion: 'medio' });
+  assert.deepEqual(g.escenas.map((e) => e.tipo), ['portada', 'lista', 'lista', 'vocabulario', 'recuerda', 'pregunta', 'final']);
+  assert.equal(g.escenas[0].emoji, '⚡');
+  assert.ok(g.escenas.every((e) => e.tipo === 'pregunta' || e.tipo === 'portada' || e.tipo === 'final' || e.elementos.every((x) => x.texto.length <= 111)));
+  assert.equal(VG.guionSinIA(datos, [], { duracion: 'corto' }).escenas.some((e) => e.tipo === 'vocabulario'), false);
+  const md = VG.guionAMarkdown(g);
+  assert.match(md, /## ⚡ Qué es la energía/);
+  assert.match(md, /> \*\*Recuerda:\*\* La energía produce cambios\./);
+  assert.match(md, /\*\*Respuesta:\*\* La capacidad de producir cambios/);
+  // Con el esquema de la IA: los campos coinciden con lo que se limpia.
+  assert.deepEqual(VG.ESQUEMA_GUION.properties.escenas.items.required.sort(), Object.keys(g.escenas[1]).sort());
+});
+
+test('vídeo: WAV, remuestreo y mezcla de la voz', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'voz'));
+  const tono = Int16Array.from({ length: 22050 }, (_, i) => Math.round(Math.sin(i / 10) * 8000));
+  Voz.escribirWav(tono, path.join(dir, 'a.wav'));
+  const leido = Voz.leerWav(fs.readFileSync(path.join(dir, 'a.wav')));
+  assert.equal(leido.length, 22050); assert.equal(leido[100], tono[100]);
+  assert.equal(Voz.remuestrear(new Int16Array(24000), 24000, 22050).length, 22050);
+  const pista = Voz.mezclar([{ inicio: 0.5, muestras: Int16Array.from([1000, 1000]) }, { inicio: 0.5, muestras: Int16Array.from([32000]) }], 1);
+  assert.equal(pista.length, 22050); assert.equal(pista[11025], 32767); assert.equal(pista[11026], 1000);
+  assert.throws(() => Voz.leerWav(Buffer.from('no es un wav')), /WAV/);
+});
+
+test('vídeo: línea de tiempo (cada frase en su sitio, cuenta atrás en la pregunta)', () => {
+  const g = VG.limpiarGuion(require('./guion-ejemplo'));
+  const frases = Video.frasesDe(g);
+  assert.ok(frases.length >= 15);
+  const L = Video.lineaDeTiempo(g, frases, frases.map(() => 2));
+  assert.equal(L.escenas.length, g.escenas.length);
+  assert.equal(L.audio.length, frases.length);
+  for (let i = 1; i < L.audio.length; i++) assert.ok(L.audio[i].inicio >= L.audio[i - 1].inicio + 2, 'las frases no se pisan');
+  const iq = g.escenas.findIndex((e) => e.tipo === 'pregunta');
+  assert.ok(L.escenas[iq].respuesta - L.escenas[iq].pausa >= 4);
+  const lista = L.escenas[1];
+  assert.equal(lista.marcas.length, g.escenas[1].elementos.length);
+  assert.ok(L.total > L.escenas[L.escenas.length - 1].fin);
+});
+
+test('vídeo: voz de Google (servidor simulado) y sus errores', async () => {
+  const http = require('http');
+  const wav = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'g')), 'x.wav');
+  Voz.escribirWav(new Int16Array(2205), wav);
+  let pedido = null;
+  const srv = http.createServer((req, res) => {
+    let b = ''; req.on('data', (c) => { b += c; });
+    req.on('end', () => {
+      pedido = { body: JSON.parse(b), clave: req.headers['x-goog-api-key'] };
+      if (pedido.clave !== 'buena') { res.writeHead(400, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: { message: 'API key not valid. Please pass a valid API key.' } })); return; }
+      res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ audioContent: fs.readFileSync(wav).toString('base64') }));
+    });
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  process.env.ESTUDIA_TTS_URL = `http://127.0.0.1:${srv.address().port}`;
+  try {
+    const r = await Voz.ponerVoz(['Hola'], { motor: 'google', clave: 'buena', voz: 'es-ES-Chirp3-HD-Aoede' });
+    assert.equal(r.motor, 'google'); assert.equal(r.caracteres, 4);
+    assert.ok(Math.abs(r.trozos[0].segundos - 0.1) < 0.001);
+    assert.equal(pedido.body.voice.name, 'es-ES-Chirp3-HD-Aoede'); assert.equal(pedido.body.voice.languageCode, 'es-ES');
+    assert.equal(pedido.body.audioConfig.audioEncoding, 'LINEAR16');
+    await assert.rejects(Voz.ponerVoz(['Hola'], { motor: 'google', clave: 'mala' }), /clave de Google no es válida/);
+    await assert.rejects(Voz.ponerVoz(['Hola'], { motor: 'google' }), /Falta la clave de Google/);
+  } finally { delete process.env.ESTUDIA_TTS_URL; srv.close(); }
+});
+
+test('vídeo: la voz incluida (Piper) habla, si está preparada', { skip: !Voz.rutasPiper(path.join(__dirname, '..', 'recursos')).existe }, async () => {
+  const r = await Voz.ponerVoz(['Hola, soy la voz de EstudIA.', 'Segunda frase.'], { motor: 'piper', dirRecursos: path.join(__dirname, '..', 'recursos') });
+  assert.equal(r.motor, 'piper'); assert.equal(r.trozos.length, 2);
+  assert.ok(r.trozos[0].segundos > 1 && r.trozos[0].segundos < 6, `duración ${r.trozos[0].segundos}`);
+});

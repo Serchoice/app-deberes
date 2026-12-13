@@ -5,7 +5,7 @@ const fs = require('fs');
 const crypto = require('crypto');
 const { Store } = require('./src/store');
 const { fuenteABloques, tipoDeArchivo } = require('./src/extract');
-const { generarMaterial, mejorarMaterial, comprobarModelo, limpiar, ESFUERZOS } = require('./src/ai');
+const { generarMaterial, generarGuion, mejorarMaterial, comprobarModelo, limpiar, ESFUERZOS } = require('./src/ai');
 const AIv07 = require('./src/ai-v07');
 const Cob = require('./src/cobertura');
 const { generarLocal } = require('./src/local');
@@ -16,6 +16,9 @@ const { exportarPDF, exportarDOCX } = require('./src/export');
 const D = require('./src/destacados');
 const Correo = require('./src/correo');
 const { recortarMuestra } = require('./src/muestra');
+const VG = require('./src/video-guion');
+const Video = require('./src/video');
+const Voz = require('./src/voz');
 
 const NOMBRE_APP = 'EstudIA · Sello Sergio Moral';
 const LIMITE_MUESTRA = 2; // generaciones al día en modo muestra
@@ -556,7 +559,7 @@ ipcMain.handle('perfil:activo', (_e, id) => { exigeEntrada(); perfilActivo = id 
 
 // ---------- Acceso con clave ----------
 ipcMain.handle('acceso:estado', () => ({
-  hayClave: store.hasClave(), ...estado, hayApiKey: !!store.data.apiKey,
+  hayClave: store.hasClave(), ...estado, hayApiKey: !!store.data.apiKey, vozVideo: cfgVoz().motor,
   saldo: store.getSaldo(),
   usosMuestra: store.demoUsosRestantes(LIMITE_MUESTRA), limiteMuestra: LIMITE_MUESTRA, tiposMuestra: TIPOS_MUESTRA,
 }));
@@ -630,6 +633,7 @@ ipcMain.handle('materiales:borrarVarios', (_e, ids) => { exigeEntrada(); borrarM
 function borrarMateriales(ids) {
   const mats = ids.map((id) => store.getMaterial(id)).filter(Boolean);
   ids.forEach((id) => store.deleteMaterial(id));
+  for (const m of mats) if (m.tipo === 'video' && m.datos.video && m.datos.video.ruta) { fs.rmSync(m.datos.video.ruta, { force: true }); fs.rmSync(`${m.datos.video.ruta}.jpg`, { force: true }); }
   for (const f of mats.flatMap((m) => m.fuentesGuardadas || [])) {
     if (f.tipo !== 'archivo' && !store.rutaEnUso(f.ruta)) borrarCopia(f.ruta);
   }
@@ -797,6 +801,7 @@ ipcMain.handle('generar', async (_e, { perfilId, tipo, fuentes, opciones }) => {
   const guardadas = persistirFuentes(normales);
   guardadas.forEach((g) => store.addApunte(perfil.id, g));
   const extra = { fuentes: fuentes.map((f) => f.nombre), fuentesGuardadas: [...guardadas, ...heredadas] };
+  if (tipo === 'video') return generarVideo({ perfil, reales, heredadas, opciones, extra, textosMat });
   if (opciones.motor === 'local') return generarSinIA({ perfil, tipo, reales, opciones, extra, textosExtra: textosMat });
   const bloques = [];
   for (const real of reales) {
@@ -807,6 +812,116 @@ ipcMain.handle('generar', async (_e, { perfilId, tipo, fuentes, opciones }) => {
   const mat = await generarYGuardar({ perfil, tipo, bloques, opciones, extra });
   if (estado.muestra) store.demoGastarUso();
   return mat;
+});
+
+// ---------- Vídeos de estudio (guion + voz + animaciones → MP4) ----------
+const dirRecursos = () => (app.isPackaged ? path.join(process.resourcesPath, 'recursos') : path.join(__dirname, 'recursos'));
+const dirVideos = () => path.join(app.getPath('userData'), 'videos');
+const VOZ_DEF = { motor: 'piper', vozGoogle: Voz.VOCES_GOOGLE[0].id, claveCifrada: '' };
+const cfgVoz = () => ({ ...VOZ_DEF, ...(store.data.voz || {}) });
+function opcionesVoz(cambios = {}) {
+  const c = { ...cfgVoz(), ...cambios };
+  return { motor: c.motor === 'google' ? 'google' : 'piper', dirRecursos: dirRecursos(), clave: cambios.clave || descifrar(c.claveCifrada), voz: c.vozGoogle };
+}
+function anotarVozGoogle(caracteres) {
+  const mes = new Date().toISOString().slice(0, 7);
+  const u = store.data.vozUso && store.data.vozUso.mes === mes ? store.data.vozUso : { mes, caracteres: 0 };
+  store.data.vozUso = { mes, caracteres: u.caracteres + caracteres };
+  store.save();
+}
+
+let videoEnCurso = false;
+async function generarVideo({ perfil, reales, heredadas, opciones, extra, textosMat }) {
+  if (videoEnCurso) throw new Error('Ya se está haciendo un vídeo. Espera a que termine.');
+  videoEnCurso = true;
+  const avisar = (p) => { if (ventana && !ventana.isDestroyed()) ventana.webContents.send('video:progreso', p); };
+  try {
+    let guion; let coste = 0; let tokens; let medicion;
+    if (opciones.motor === 'local') {
+      avisar({ texto: 'Leyendo tus apuntes…' });
+      const textos = [...await textosDe(reales, opciones.materia), ...textosMat];
+      const datos = limpiar(generarLocal({ textos, tipo: 'resumen', perfil, opciones }));
+      const ej = generarLocal({ textos, tipo: 'ejercicios', perfil, opciones: { ...opciones, numPreguntas: 4, tiposPregunta: 'test', semilla: Date.now() & 0xffff } });
+      guion = VG.guionSinIA(datos, ej.preguntas || [], opciones);
+    } else {
+      avisar({ texto: 'Escribiendo el guion del vídeo…' });
+      const bloques = [];
+      for (const real of reales) {
+        try { bloques.push(...await fuenteABloques(real)); } catch (e) { if (!heredadas.some((h) => h.ruta === real.ruta)) throw e; }
+      }
+      bloques.push(...await bloquesDestacados(reales));
+      for (const t of textosMat) bloques.push({ type: 'text', text: `Material de estudio ya preparado «${t.nombre}» (úsalo como apuntes):\n${t.texto}` });
+      let r;
+      try {
+        r = await generarGuion({ apiKey: store.data.apiKey, perfil, bloques, opciones: { esfuerzo: store.data.esfuerzo, ...opciones } });
+      } catch (e) {
+        if (e && e.coste) store.anotarGasto(e.coste);
+        throw e;
+      }
+      ({ guion, coste, tokens, medicion } = r);
+      store.anotarGasto(coste);
+      store.anotarConsumo({ accion: 'video', coste, tokens, ...medicion });
+    }
+    const salida = path.join(dirVideos(), `${crypto.randomUUID()}.mp4`);
+    const v = await Video.crearVideo({ BrowserWindow, guion, salida, voz: opcionesVoz(), marca: NOMBRE_APP, onProgreso: avisar });
+    if (v.motorVoz === 'google') anotarVozGoogle(v.caracteres);
+    const datos = {
+      titulo: guion.titulo, materia: guion.materia || opciones.materia || '', nivel: perfil.curso || '',
+      contenido_markdown: VG.guionAMarkdown(guion), lo_mas_importante: guion.lo_mas_importante, vocabulario: [], preguntas: [], consejo_final: '',
+      guion, video: { ruta: salida, segundos: v.segundos, bytes: v.bytes, voz: v.motorVoz },
+    };
+    return store.addMaterial({
+      perfilId: perfil.id, tipo: 'video', datos, coste, ...(tokens ? { tokens, medicion, modelo: medicion.modelo } : { motor: 'local' }),
+      materia: datos.materia, config: { duracion: opciones.duracion || 'medio', infantil: !!opciones.infantil }, aviso: v.aviso || undefined, ...extra,
+    });
+  } finally { videoEnCurso = false; avisar(null); }
+}
+
+ipcMain.handle('materiales:video', (_e, id) => {
+  exigeEntrada();
+  const m = store.getMaterial(id);
+  const ruta = m && m.datos.video && m.datos.video.ruta;
+  if (!ruta || !fs.existsSync(ruta)) return null;
+  const { pathToFileURL } = require('url');
+  return { url: pathToFileURL(ruta).href, portada: fs.existsSync(`${ruta}.jpg`) ? pathToFileURL(`${ruta}.jpg`).href : '' };
+});
+ipcMain.handle('video:guardar', async (_e, id) => {
+  exigeCompleto();
+  const m = store.getMaterial(id);
+  const ruta = m && m.datos.video && m.datos.video.ruta;
+  if (!ruta || !fs.existsSync(ruta)) throw new Error('No encuentro el archivo de este vídeo.');
+  const r = await dialog.showSaveDialog(ventana, { title: 'Guardar el vídeo (MP4)', defaultPath: path.join(app.getPath('videos'), nombreArchivo(m)), filters: [{ name: 'Vídeo MP4', extensions: ['mp4'] }] });
+  if (r.canceled || !r.filePath) return null;
+  fs.copyFileSync(ruta, r.filePath);
+  shell.showItemInFolder(r.filePath);
+  return r.filePath;
+});
+ipcMain.handle('voz:get', () => {
+  exigePadres();
+  const c = cfgVoz(); const mes = new Date().toISOString().slice(0, 7);
+  return { motor: c.motor, vozGoogle: c.vozGoogle, hayClave: !!c.claveCifrada, voces: Voz.VOCES_GOOGLE, incluida: Voz.rutasPiper(dirRecursos()).existe,
+    usoMes: store.data.vozUso && store.data.vozUso.mes === mes ? store.data.vozUso.caracteres : 0 };
+});
+ipcMain.handle('voz:guardar', (_e, c) => {
+  exigePadres();
+  const v = cfgVoz();
+  store.data.voz = { motor: c.motor === 'google' ? 'google' : 'piper', vozGoogle: Voz.VOCES_GOOGLE.some((x) => x.id === c.vozGoogle) ? c.vozGoogle : v.vozGoogle,
+    claveCifrada: c.borrarClave ? '' : c.clave ? cifrar(String(c.clave).trim()) : v.claveCifrada };
+  if (store.data.voz.motor === 'google' && !store.data.voz.claveCifrada) throw new Error('Para usar las voces de Google hace falta su clave.');
+  store.save();
+  return true;
+});
+// Prueba de voz: una frase corta con la voz elegida (sin guardar nada).
+ipcMain.handle('voz:probar', async (_e, c = {}) => {
+  exigePadres();
+  const op = opcionesVoz({ ...(c.motor ? { motor: c.motor } : {}), ...(c.vozGoogle ? { vozGoogle: c.vozGoogle } : {}), ...(c.clave ? { clave: String(c.clave).trim() } : {}) });
+  const frase = '¡Hola! Así sonará la voz de tus vídeos de estudio.';
+  const r = await Voz.ponerVoz([frase], op);
+  if (r.motor === 'google') anotarVozGoogle(r.caracteres);
+  const tmp = path.join(app.getPath('temp'), `estudia-prueba-voz-${Date.now()}.wav`);
+  Voz.escribirWav(r.trozos[0].muestras, tmp);
+  const b64 = fs.readFileSync(tmp).toString('base64'); fs.rmSync(tmp, { force: true });
+  return { wav: b64, motor: r.motor, aviso: r.aviso };
 });
 
 // ---------- «Mejorar este resumen» (cambios sucesivos, con deshacer) ----------
@@ -963,7 +1078,9 @@ ipcMain.handle('examenOnline', async (_e, { materialId, numPreguntas, dificultad
 
 // ---------- Descargar varios y enviar por correo ----------
 function nombreArchivo(mat, formato, color) {
-  return `${(mat.datos.titulo || 'material').replace(/[\\/:*?"<>|]/g, '').slice(0, 60)} - ${mat.tipo}${color ? '' : ' (BN)'}.${formato === 'docx' ? 'docx' : 'pdf'}`;
+  const base = (mat.datos.titulo || 'material').replace(/[\\/:*?"<>|]/g, '').slice(0, 60);
+  if (mat.tipo === 'video' && !formato) return `${base} - vídeo.mp4`;
+  return `${base} - ${mat.tipo === 'video' ? 'guion del vídeo' : mat.tipo}${color ? '' : ' (BN)'}.${formato === 'docx' ? 'docx' : 'pdf'}`;
 }
 async function crearArchivos({ materialIds, formato, color, conSoluciones }, dir) {
   const mats = (materialIds || []).map((id) => store.getMaterial(id)).filter(Boolean);
@@ -976,6 +1093,14 @@ async function crearArchivos({ materialIds, formato, color, conSoluciones }, dir
     for (let i = 2; usados.has(nombre.toLowerCase()); i++) nombre = nombre.replace(/( \(\d+\))?(\.\w+)$/, ` (${i})$2`);
     usados.add(nombre.toLowerCase());
     const ruta = path.join(dir, nombre);
+    // Los vídeos se descargan y se envían como MP4 (y su guion en el formato elegido).
+    if (mat.tipo === 'video' && mat.datos.video && fs.existsSync(mat.datos.video.ruta)) {
+      let mp4 = nombreArchivo(mat);
+      for (let i = 2; usados.has(mp4.toLowerCase()); i++) mp4 = mp4.replace(/( \(\d+\))?(\.\w+)$/, ` (${i})$2`);
+      usados.add(mp4.toLowerCase());
+      fs.copyFileSync(mat.datos.video.ruta, path.join(dir, mp4));
+      out.push({ ruta: path.join(dir, mp4), nombre: mp4 });
+    }
     const op = { color, conSoluciones, alumno: perfil && perfil.nombre };
     if (formato === 'docx') await exportarDOCX(conImagenes(mat), op, ruta); else await exportarPDF(BrowserWindow, conImagenes(mat), op, ruta);
     out.push({ ruta, nombre });
@@ -1076,7 +1201,7 @@ ipcMain.handle('exportar', async (_e, { materialId, formato, color, conSolucione
   if (!mat) throw new Error('No encuentro ese material.');
   const perfil = store.listPerfiles().find((p) => p.id === mat.perfilId);
   const ext = formato === 'docx' ? 'docx' : 'pdf';
-  const base = `${(mat.datos.titulo || 'material').replace(/[\\/:*?"<>|]/g, '').slice(0, 60)} - ${mat.tipo}${color ? '' : ' (BN)'}.${ext}`;
+  const base = `${(mat.datos.titulo || 'material').replace(/[\\/:*?"<>|]/g, '').slice(0, 60)} - ${mat.tipo === 'video' ? 'guion del vídeo' : mat.tipo}${color ? '' : ' (BN)'}.${ext}`;
   const r = await dialog.showSaveDialog(ventana, {
     title: 'Guardar para imprimir (A4)', defaultPath: path.join(app.getPath('documents'), base),
     filters: [ext === 'pdf' ? { name: 'PDF', extensions: ['pdf'] } : { name: 'Word', extensions: ['docx'] }],
