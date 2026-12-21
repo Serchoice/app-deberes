@@ -18,6 +18,14 @@ El botón **🌐 Libros del Aula Virtual** abre una ventana de navegador dentro 
 ## Inteligencia artificial
 La app usa Claude (Anthropic). Los padres pegan su clave de la API en **Ajustes** (se consigue en console.anthropic.com → API Keys). Se guarda solo en el ordenador.
 
+## Con mi Claude Pro (sin API)
+Tercer botón del paso 2: **🤝 Mi Claude Pro**. Sirve para resúmenes, esquemas, ejercicios, exámenes y el guion de los vídeos, sin gastar saldo de la API:
+1. La app copia al portapapeles las mismas instrucciones que usa con la API y prepara una carpeta con los apuntes (si hay más de 20 fotos, las junta en un PDF).
+2. Se abre Claude (app de escritorio o claude.ai), se pega con Ctrl+V, se arrastran los archivos y se pulsa Enviar.
+3. Se pulsa «Copiar» en la respuesta de Claude y «📋 Pegar la respuesta de Claude» en EstudIA, que la convierte en un material normal.
+
+La app **no maneja** la app de Claude: las condiciones de las cuentas Pro no permiten usarla con bots o scripts, así que es la persona quien pega y envía.
+
 ## Vídeos para estudiar
 Pestaña **🎬 Vídeo** del paso 2: se elige la duración (unos 2, 4 o 7 minutos) y la app hace el vídeo en uno o dos minutos. Se ve dentro de la app, se guarda en MP4 (**🎬 Guardar MP4**) y se puede descargar o enviar como los demás materiales (el MP4 y su guion en PDF o Word).
 - **Voz incluida (gratis, sin Internet)**: [Piper](https://github.com/rhasspy/piper) (MIT) con la voz española *sharvard* (datos CC BY 3.0, Universidad de Edimburgo). Si fallase en algún equipo, se usa la voz de Windows.

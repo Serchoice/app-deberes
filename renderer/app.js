@@ -657,9 +657,7 @@ document.querySelectorAll('#pestanas .pestana').forEach((b) => { b.onclick = () 
     const tipo = b.dataset.tipo;
     $('cargandoTexto').textContent = { resumen: 'Preparando tu resumen…', esquema: 'Haciendo el esquema…', ejercicios: 'Inventando ejercicios…', examen: 'Preparando el examen…', video: 'Preparando el vídeo…' }[tipo]
       + (prefsExamen().motor === 'local' && usadas.some((f) => f.tipo === 'captura' || f.tipo === 'captura-guardada' || /\.(jpe?g|png|webp)$/i.test(f.nombre)) ? ' (leyendo las fotos, tarda un poco)' : '');
-    $('cargando').hidden = false;
-    try {
-      const mat = await api.generar({
+    const pedido = {
         perfilId: S.perfil.id, tipo,
         fuentes: usadas.map(({ miniatura, apagada, ...f }) => f),
         opciones: {
@@ -670,20 +668,12 @@ document.querySelectorAll('#pestanas .pestana').forEach((b) => { b.onclick = () 
           ...(tipo === 'video' ? { duracion: $('durVideo').value } : {}),
           ...(tipo === 'ejercicios' || tipo === 'examen' ? { numPreguntas: Number($('numPreg').value), dificultad: $('dificultad').value, tiposPregunta: $('tiposPreg').value } : {}),
         },
-      });
-      S.acceso = await api.acceso.estado(); actualizarModo(); pintarSaldo();
-      if (mat.motor === 'local') {
-        $('ultimoCoste').hidden = false; $('ultimoCoste').textContent = 'Hecho sin IA: gratis.';
-      } else if (mat.coste != null) {
-        $('ultimoCoste').hidden = false;
-        $('ultimoCoste').textContent = `Esto ha costado aprox. ${costeTxt(mat.coste)}${S.acceso.saldo.recargado > 0 ? `. Quedan unos ${dolares(Math.max(0, S.acceso.saldo.restante))}.` : '.'}`;
-      }
-      if (mat.aviso) $('ultimoCoste').textContent += ` ${mat.aviso}`;
-      await cargarMateriales();
-      verMaterial(mat);
-      Sonidos.campana();
-      // Ejercicios online: se empiezan directamente en el ordenador.
-      if (tipo === 'ejercicios' && (mat.datos.preguntas || []).length && !(S.acceso.muestra && !S.acceso.desbloqueado)) empezarQuiz(mat.datos.preguntas, $('optDesordenar').checked);
+      };
+    if (pedido.opciones.motor === 'pro') { abrirPro(pedido, (mat) => trasGenerar(mat, tipo)); return; }
+    $('cargando').hidden = false;
+    try {
+      const mat = await api.generar(pedido);
+      await trasGenerar(mat, tipo);
     } catch (e) {
       $('genError').textContent = msgError(e);
       S.acceso = await api.acceso.estado(); pintarSaldo();
@@ -691,13 +681,31 @@ document.querySelectorAll('#pestanas .pestana').forEach((b) => { b.onclick = () 
   };
 });
 
+async function trasGenerar(mat, tipo) {
+  S.acceso = await api.acceso.estado(); actualizarModo(); pintarSaldo();
+  if (mat.motor === 'pro') {
+    $('ultimoCoste').hidden = false; $('ultimoCoste').textContent = 'Hecho con tu Claude Pro: sin gastar API.';
+  } else if (mat.motor === 'local') {
+    $('ultimoCoste').hidden = false; $('ultimoCoste').textContent = 'Hecho sin IA: gratis.';
+  } else if (mat.coste != null) {
+    $('ultimoCoste').hidden = false;
+    $('ultimoCoste').textContent = `Esto ha costado aprox. ${costeTxt(mat.coste)}${S.acceso.saldo.recargado > 0 ? `. Quedan unos ${dolares(Math.max(0, S.acceso.saldo.restante))}.` : '.'}`;
+  }
+  if (mat.aviso) $('ultimoCoste').textContent += ` ${mat.aviso}`;
+  await cargarMateriales();
+  verMaterial(mat);
+  Sonidos.campana();
+  // Ejercicios online: se empiezan directamente en el ordenador.
+  if (tipo === 'ejercicios' && (mat.datos.preguntas || []).length && !(S.acceso.muestra && !S.acceso.desbloqueado)) empezarQuiz(mat.datos.preguntas, $('optDesordenar').checked);
+}
+
 async function cargarMateriales() {
   S.materiales = await api.materiales.list(S.perfil.id);
   const ic = { resumen: '📘', esquema: '🧭', ejercicios: '✏️', examen: '📝', paginas: '🖼️', video: '🎬' };
   $('listaMateriales').innerHTML = S.materiales.length ? S.materiales.map((m) => {
     const ult = (m.resultados || []).slice(-1)[0];
     return `<li data-id="${m.id}" class="${S.material && S.material.id === m.id ? 'activo' : ''}"><span>${ic[m.tipo] || '📄'}</span><div class="info-mat">${esc(m.datos.titulo)}
-      ${m.tipo === 'paginas' ? `<small>${(m.datos.paginas || []).length} página${(m.datos.paginas || []).length === 1 ? '' : 's'} capturada${(m.datos.paginas || []).length === 1 ? '' : 's'} · ${new Date(m.creado).toLocaleDateString('es-ES')}</small>` : `<small>${m.online ? 'Examen online' : Render.NOMBRES[m.tipo] || ''}${m.tipo === 'video' && m.datos.video ? ` (${duracionTxt(m.datos.video.segundos)})` : ''}${m.config && m.config.numPreguntas ? ` (${m.datos.preguntas.length} preg., ${{ facil: 'fácil', normal: 'normal', dificil: 'difícil' }[m.config.dificultad] || 'normal'})` : ''} · ${esc(m.materia || m.datos.materia || '')} · ${new Date(m.creado).toLocaleDateString('es-ES')}${ult ? ` · última nota ${ult.nota}` : ''}${m.motor === 'local' ? ' · <span class="tag-local">sin IA</span>' : m.coste != null ? ` · ${costeTxt(m.coste)}` : ''}</small>`}</div>
+      ${m.tipo === 'paginas' ? `<small>${(m.datos.paginas || []).length} página${(m.datos.paginas || []).length === 1 ? '' : 's'} capturada${(m.datos.paginas || []).length === 1 ? '' : 's'} · ${new Date(m.creado).toLocaleDateString('es-ES')}</small>` : `<small>${m.online ? 'Examen online' : Render.NOMBRES[m.tipo] || ''}${m.tipo === 'video' && m.datos.video ? ` (${duracionTxt(m.datos.video.segundos)})` : ''}${m.config && m.config.numPreguntas ? ` (${m.datos.preguntas.length} preg., ${{ facil: 'fácil', normal: 'normal', dificil: 'difícil' }[m.config.dificultad] || 'normal'})` : ''} · ${esc(m.materia || m.datos.materia || '')} · ${new Date(m.creado).toLocaleDateString('es-ES')}${ult ? ` · última nota ${ult.nota}` : ''}${m.motor === 'pro' ? ' · <span class="tag-local">Claude Pro</span>' : m.motor === 'local' ? ' · <span class="tag-local">sin IA</span>' : m.coste != null ? ` · ${costeTxt(m.coste)}` : ''}</small>`}</div>
       <button class="x" data-quitar-mat="${m.id}" title="Quitar de la lista">✖</button></li>`;
   }).join('') : '<li class="nota">Aún no hay materiales.</li>';
   $('listaMateriales').querySelectorAll('li[data-id]').forEach((li) => {
@@ -783,6 +791,7 @@ function prefsExamen() {
 }
 const NOTA_MOTOR = {
   ia: 'La IA analiza a fondo los apuntes (también dibujos y tablas) y lo adapta a la edad. Gasta un poco de saldo.',
+  pro: 'Con tu cuenta de Claude Pro, sin gastar API: la app copia las instrucciones, tú las pegas en Claude con tus apuntes y luego pegas aquí su respuesta.',
   local: 'Gratis y sin Internet. Saca las frases importantes y hace preguntas de huecos, test y verdadero/falso. Más sencillo que con IA.',
 };
 function pintarMotor() {
@@ -872,7 +881,7 @@ $('btnExamenOnline').onclick = () => {
     <label><input type="radio" name="origen" value="nuevas" checked> Preguntas nuevas</label>
     <label><input type="radio" name="origen" value="existentes" ${existentes ? '' : 'disabled'}> Usar las ${existentes} preguntas que ya tiene este material <small>(gratis)</small></label>
     <div id="cfgNuevas" style="margin-top:10px">
-      <div class="motor" id="cMotor"><button data-motor="ia">🤖 Con IA <small>(aprox. 0,05–0,20 $)</small></button><button data-motor="local">🆓 Sin IA (gratis)</button></div>
+      <div class="motor" id="cMotor"><button data-motor="ia">🤖 Con IA <small>(aprox. 0,05–0,20 $)</small></button><button data-motor="local">🆓 Sin IA (gratis)</button><button data-motor="pro">🤝 Mi Claude Pro</button></div>
       <p class="nota" id="cMotorNota"></p>
       <div class="fila">
         <label style="flex:1">Nº de preguntas${sel('cNum', [5, 10, 15, 20, 25, 30].map((n) => [n, n]), p.numPreguntas)}</label>
@@ -901,6 +910,13 @@ $('btnExamenOnline').onclick = () => {
     const cfg = { numPreguntas: Number(c.querySelector('#cNum').value), dificultad: c.querySelector('#cDif').value, tiposPregunta: c.querySelector('#cTipos').value, motor, juegos: c.querySelector('#cJuegos').checked };
     guardarPrefs(cfg); pintarPrefs();
     cerrarModal();
+    if (motor === 'pro') {
+      abrirPro({ perfilId: m.perfilId, tipo: 'examen', fuentes: [{ tipo: 'material', materialId: m.id, nombre: m.datos.titulo }],
+        opciones: { ...cfg, materia: m.materia || '', online: true, origen: m.id } }, async (nuevo) => {
+        await cargarMateriales(); verMaterial(nuevo); empezarQuiz(nuevo.datos.preguntas, desordenar);
+      });
+      return;
+    }
     $('cargandoTexto').textContent = `Preparando ${cfg.numPreguntas} preguntas…`;
     $('cargando').hidden = false;
     try {
@@ -1245,4 +1261,46 @@ async function abrirVoz() {
       abrirAjustes();
     } catch (e) { c.querySelector('#mErr').textContent = msgError(e); }
   };
+}
+
+// ======================= CON MI CLAUDE PRO (copiar y pegar, sin API) =======================
+// La app no toca la app de Claude: copia las instrucciones, abre Claude y la carpeta de
+// los apuntes; la persona pega, envía y copia la respuesta, que aquí se convierte en material.
+async function abrirPro(pedido, alTerminar) {
+  $('genError').textContent = '';
+  let p;
+  $('cargandoTexto').textContent = 'Preparando las instrucciones para Claude…'; $('cargando').hidden = false;
+  try { p = await api.pro.preparar(pedido); } catch (e) { $('genError').textContent = msgError(e); return; } finally { $('cargando').hidden = true; }
+  const n = p.archivos.length;
+  const c = modal(`<h2>🤝 Con tu Claude Pro</h2>
+    <ol class="pasos-pro">
+      <li><b>✅ Ya he copiado las instrucciones</b> (${p.letras.toLocaleString('es-ES')} letras). <button class="btn sec peq" id="pCopiar">📋 Copiar otra vez</button></li>
+      <li>Abre Claude: <button class="btn peq" id="pApp">🖥 App de Claude</button> <button class="btn sec peq" id="pWeb">🌐 claude.ai</button><br>
+        <small>Empieza un chat nuevo y pulsa <b>Ctrl+V</b> para pegar las instrucciones.</small></li>
+      <li>${n ? `Arrastra al chat ${n === 1 ? 'este archivo' : `estos ${n} archivos`}: <button class="btn sec peq" id="pCarpeta">📂 Abrir la carpeta</button><br><small>${p.archivos.map(esc).join(' · ')}</small>` : 'No hay archivos que adjuntar: los apuntes ya van dentro de las instrucciones.'}</li>
+      <li>Pulsa <b>Enviar</b> y espera a que Claude termine. Después pulsa el botón <b>Copiar</b> que aparece debajo de su respuesta.</li>
+      <li><button class="btn verde" id="pPegar">📋 Pegar la respuesta de Claude</button>
+        <details id="pManual"><summary>o pégala aquí a mano</summary><textarea id="pTexto" rows="6" placeholder="Pega aquí la respuesta de Claude (Ctrl+V)"></textarea>
+        <button class="btn sec peq" id="pUsar">Usar este texto</button></details></li>
+    </ol>
+    <p class="nota">No gasta saldo de la API: cuenta en el uso de tu plan de Claude.</p>
+    <p class="error" id="mErr"></p>
+    <div class="acciones"><button class="btn sec" id="mNo">Cerrar</button></div>`);
+  const err = (e) => { c.querySelector('#mErr').textContent = msgError(e); };
+  c.querySelector('#pCopiar').onclick = () => api.pro.copiar(p.id).then(() => { c.querySelector('#pCopiar').textContent = '✅ Copiado'; }, err);
+  c.querySelector('#pApp').onclick = () => api.pro.abrirClaude('app').catch(err);
+  c.querySelector('#pWeb').onclick = () => api.pro.abrirClaude('web').catch(err);
+  if (c.querySelector('#pCarpeta')) c.querySelector('#pCarpeta').onclick = () => api.pro.carpeta(p.id).catch(err);
+  c.querySelector('#mNo').onclick = cerrarModal;
+  const importar = async (texto) => {
+    c.querySelector('#mErr').textContent = '';
+    if (pedido.tipo === 'video') { $('cargandoTexto').textContent = '🎬 Montando el vídeo…'; $('cargando').hidden = false; $('modal').hidden = true; }
+    try {
+      const mat = await api.pro.importar({ id: p.id, texto });
+      cerrarModal();
+      await alTerminar(mat);
+    } catch (e) { $('modal').hidden = false; err(e); } finally { $('cargando').hidden = true; }
+  };
+  c.querySelector('#pPegar').onclick = async () => importar(await api.pro.portapapeles());
+  c.querySelector('#pUsar').onclick = () => importar(c.querySelector('#pTexto').value);
 }

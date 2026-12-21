@@ -354,10 +354,67 @@ app.whenReady().then(async () => {
       await shot('v10-5-ajustes-voz');
       await js(`document.getElementById('mSi').click()`); await wait(400);
       console.log('V10 GOOGLE SIN CLAVE:', await js(`document.getElementById('mErr').innerText`));
+      console.log('V10 SIGUE LA VOZ INCLUIDA:', await js(`api.acceso.estado().then((e) => e.vozVideo)`));
       console.log('V10 PROBAR VOZ INCLUIDA:', await js(`api.voz.probar({ motor: 'piper' }).then((r) => r.motor + ' ' + Math.round(atob(r.wav).length / 1024) + ' KB', (e) => 'ERROR ' + e.message)`));
       await js(`document.getElementById('mNo').click()`); await wait(400);
       await js(`cerrarZonaPadres()`);
       console.log('V10 MUESTRA: vídeo fuera del modo muestra', await js(`!S.acceso.tiposMuestra.includes('video')`));
+    }
+    // v0.11: con mi Claude Pro (copiar y pegar, sin API)
+    {
+      const { clipboard } = require('electron');
+      const esperar = async (max = 300) => { for (let i = 0; i < max * 2; i++) { await wait(500); if (await js(`document.getElementById('cargando').hidden`)) return true; } return false; };
+      global.__abierto = null;
+      await js(`api.acceso.entrar('1234').then(async () => { S.acceso = await api.acceso.estado(); actualizarModo(); })`); await wait(300);
+      await js(`S.fuentes = [{ tipo: 'archivo', ruta: ${JSON.stringify(path.join(__dirname, 'texto-ejemplo.txt'))}, nombre: 'energia.txt' }, { tipo: 'archivo', ruta: ${JSON.stringify(path.join(__dirname, 'destacados.pdf'))}, nombre: 'tema.pdf' }]; pintarFuentes();
+        document.querySelector('#motor [data-motor=pro]').click(); elegirPestana('resumen'); document.getElementById('btnGenerar').click()`);
+      await wait(2500);
+      await shot('v11-1-claude-pro');
+      const prompt = await js(`api.pro.portapapeles()`);
+      console.log('V11 NOTA MOTOR:', await js(`document.getElementById('motorNota').innerText.slice(0, 50)`));
+      console.log('V11 INSTRUCCIONES COPIADAS:', prompt.length, 'letras |', /tema\.pdf/.test(prompt), '| texto del txt dentro', /La energía/.test(prompt), '| formato', /## ⭐ Lo más importante/.test(prompt));
+      console.log('V11 PASOS:', await js(`document.querySelectorAll('.pasos-pro li').length`), '|', await js(`document.querySelector('.pasos-pro li:nth-child(3) small') ? document.querySelector('.pasos-pro li:nth-child(3) small').innerText : ''`));
+      await js(`document.getElementById('pWeb').click()`); await wait(300);
+      console.log('V11 ABRIR CLAUDE:', global.__abierto);
+      clipboard.writeText('# La energía\n\nMateria: Ciencias de la Naturaleza\n\n## ⭐ Lo más importante\n- La energía produce cambios.\n- No se crea ni se destruye.\n\n## 1. Qué es la energía\n\nLa **energía** es la capacidad de los cuerpos para producir cambios, es decir, para moverse, calentarse o iluminar.\n\n| Forma | Ejemplo |\n|---|---|\n| Eléctrica | bombilla |\n\n> **Recuerda:** se transforma.\n\n## 📖 Vocabulario\n- **Energía**: capacidad de producir cambios.\n\n## 💡 Consejo\nBusca ejemplos en casa.\n\n¿Quieres que te haga un esquema?');
+      await js(`document.getElementById('pPegar').click()`); await wait(1500);
+      const mr = await js(`S.material`);
+      console.log('V11 RESUMEN PRO:', mr.tipo, '|', mr.motor, '|', mr.datos.titulo, '| importante', mr.datos.lo_mas_importante.length, '| vocab', mr.datos.vocabulario.length, '|', await js(`document.getElementById('ultimoCoste').innerText`), '| modal cerrado', await js(`document.getElementById('modal').hidden`));
+      console.log('V11 LISTA:', await js(`document.querySelector('#listaMateriales li.activo small').innerText`));
+      await shot('v11-2-resumen-pegado');
+      // Ejercicios: respuesta en JSON; al pegarla empiezan en el ordenador
+      await js(`elegirPestana('ejercicios'); document.getElementById('btnGenerar').click()`); await wait(2000);
+      console.log('V11 EJERCICIOS PIDE JSON:', /```json/.test(await js(`api.pro.portapapeles()`)), '| EXACTAMENTE', ((await js(`api.pro.portapapeles()`)).match(/EXACTAMENTE (\d+)/) || [])[1]);
+      clipboard.writeText('Claro:\n```json\n' + JSON.stringify({ titulo: 'La energía', materia: 'Ciencias', preguntas: [
+        { tipo: 'opcion_multiple', enunciado: '¿Qué es la energía?', opciones: ['Capacidad de producir cambios', 'Un tipo de roca'], respuesta_correcta: 'Capacidad de producir cambios', explicacion: 'Lo dice el tema.' },
+        { tipo: 'unir', enunciado: 'Une', pares: [{ izquierda: 'Sol', derecha: 'luminosa' }, { izquierda: 'Pila', derecha: 'eléctrica' }, { izquierda: 'Fuego', derecha: 'térmica' }] },
+        { tipo: 'verdadero_falso', enunciado: 'La energía se destruye', respuesta_correcta: 'Falso' }] }) + '\n```');
+      await js(`document.getElementById('pTexto').value = 'texto que no vale'; document.getElementById('pUsar').click()`); await wait(800);
+      console.log('V11 TEXTO QUE NO VALE:', await js(`document.getElementById('mErr').innerText`));
+      await js(`document.getElementById('pPegar').click()`); await wait(1500);
+      console.log('V11 EJERCICIOS PRO:', await js(`[S.material.tipo, S.material.motor, S.material.datos.preguntas.length, !document.getElementById('quiz').hidden].join(' | ')`));
+      await shot('v11-3-ejercicios-pro');
+      await js(`document.getElementById('btnSalirQuiz').click()`); await wait(500);
+      if (!(await js(`document.getElementById('modal').hidden`))) { await js(`(document.getElementById('mSi') || document.getElementById('mNo')).click()`); await wait(400); }
+      await js(`mostrar('principal')`); await wait(300);
+      // Examen nuevo sobre un material (botón «Hacer los ejercicios en el ordenador» → Claude Pro)
+      await js(`document.getElementById('btnExamenOnline').click()`); await wait(400);
+      await js(`document.querySelector('#cMotor [data-motor=pro]').click(); document.getElementById('cNum').value = '5'; document.getElementById('mSi').click()`); await wait(2000);
+      console.log('V11 EXAMEN DESDE MATERIAL:', /EXACTAMENTE 5/.test(await js(`api.pro.portapapeles()`)), '| usa el material', /Material ya preparado/.test(await js(`api.pro.portapapeles()`)));
+      clipboard.writeText(JSON.stringify({ titulo: 'Examen energía', preguntas: Array.from({ length: 5 }, (_, i) => ({ tipo: 'verdadero_falso', enunciado: `Afirmación ${i + 1}`, respuesta_correcta: 'Verdadero' })) }));
+      await js(`document.getElementById('pPegar').click()`); await wait(1500);
+      console.log('V11 EXAMEN PRO:', await js(`[S.material.tipo, S.material.online, S.material.origen ? 'con origen' : 'sin origen', S.material.datos.preguntas.length, !document.getElementById('quiz').hidden].join(' | ')`));
+      await js(`document.getElementById('btnSalirQuiz').click()`); await wait(500);
+      if (!(await js(`document.getElementById('modal').hidden`))) { await js(`(document.getElementById('mSi') || document.getElementById('mNo')).click()`); await wait(400); }
+      await js(`mostrar('principal')`); await wait(300);
+      // Vídeo: Claude escribe el guion y la app lo monta
+      await js(`S.fuentes = [{ tipo: 'archivo', ruta: ${JSON.stringify(path.join(__dirname, 'texto-ejemplo.txt'))}, nombre: 'energia.txt' }]; pintarFuentes(); elegirPestana('video'); document.getElementById('durVideo').value = 'corto'; document.getElementById('btnGenerar').click()`); await wait(2000);
+      console.log('V11 VIDEO PIDE GUION:', /"escenas"/.test(await js(`api.pro.portapapeles()`)));
+      clipboard.writeText('```json\n' + JSON.stringify(require('./guion-ejemplo')) + '\n```');
+      await js(`document.getElementById('pPegar').click()`); await wait(1000);
+      console.log('V11 VIDEO TERMINA:', await esperar());
+      console.log('V11 VIDEO PRO:', await js(`[S.material.tipo, S.material.motor, S.material.datos.video.segundos, document.getElementById('ultimoCoste').innerText].join(' | ')`));
+      await js(`document.querySelector('#motor [data-motor=ia]').click()`);
     }
   } catch (e) { console.error('E2E FALLO', e); process.exitCode = 1; }
   app.quit();

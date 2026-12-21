@@ -454,3 +454,50 @@ test('vídeo: la voz incluida (Piper) habla, si está preparada', { skip: !Voz.r
   assert.equal(r.motor, 'piper'); assert.equal(r.trozos.length, 2);
   assert.ok(r.trozos[0].segundos > 1 && r.trozos[0].segundos < 6, `duración ${r.trozos[0].segundos}`);
 });
+
+// ---------- v0.11: con mi Claude Pro (copiar y pegar, sin API) ----------
+const Pro = require('../src/pro');
+const perfilPro = { nombre: 'Daniela', edad: 10, curso: '5º de Primaria' };
+
+test('Claude Pro: las instrucciones son las mismas que con la API y piden un formato que la app sabe leer', () => {
+  const r = Pro.construirPrompt({ tipo: 'resumen', perfil: perfilPro, opciones: { materia: 'Ciencias', infantil: true }, archivos: ['tema3.pdf'], textos: ['--- Material ---\nTexto'] });
+  assert.match(r, /tema3\.pdf/); assert.match(r, /cubrir TODO|cubre TODO/); assert.match(r, /MODO EXPLICACIÓN FÁCIL/); assert.match(r, /## ⭐ Lo más importante/);
+  assert.match(r, /=== APUNTES EN TEXTO ===\n--- Material ---/); assert.doesNotMatch(r, /contenido_markdown/);
+  const e = Pro.construirPrompt({ tipo: 'examen', perfil: perfilPro, opciones: { numPreguntas: 12, juegos: true }, archivos: ['a.png', 'b.png'] });
+  assert.match(e, /EXACTAMENTE 12 preguntas/); assert.match(e, /```json/); assert.match(e, /los 2 archivos adjuntos/); assert.match(e, /sopa_letras/);
+  const v = Pro.construirPrompt({ tipo: 'video', perfil: perfilPro, opciones: { duracion: 'corto' }, textos: ['x'] });
+  assert.match(v, /GUION de un vídeo/); assert.match(v, /"escenas"/); assert.match(v, /Los apuntes van en el texto del final/);
+});
+
+test('Claude Pro: leer un resumen en Markdown tal como lo copia Claude', () => {
+  const resp = `# La fotosíntesis\n\n**Materia:** Ciencias de la Naturaleza\n\n## ⭐ Lo más importante\n- Las plantas fabrican su alimento.\n- **Expulsan** oxígeno.\n\n## 1. Qué es\n\nLas plantas son **autótrofas**, es decir, fabrican su alimento con la luz del sol, el agua y el dióxido de carbono del aire.\n\n| Entra | Sale |\n|---|---|\n| Agua | Oxígeno |\n\n> **Recuerda:** sin luz no hay fotosíntesis.\n\n## 📖 Vocabulario\n- **Clorofila**: sustancia verde.\n- Estomas — agujeritos de las hojas.\n\n## 💡 Consejo\nHaz un dibujo del proceso.\n\n¿Quieres que te prepare también un esquema?`;
+  const d = Pro.parsearRespuesta('resumen', resp);
+  assert.equal(d.titulo, 'La fotosíntesis'); assert.equal(d.materia, 'Ciencias de la Naturaleza');
+  assert.deepEqual(d.lo_mas_importante, ['Las plantas fabrican su alimento.', 'Expulsan oxígeno.']);
+  assert.match(d.contenido_markdown, /^## 1\. Qué es/); assert.match(d.contenido_markdown, /\| Agua \| Oxígeno \|/);
+  assert.doesNotMatch(d.contenido_markdown, /Vocabulario|Consejo|Quieres/);
+  assert.deepEqual(d.vocabulario, [{ termino: 'Clorofila', definicion: 'sustancia verde.' }, { termino: 'Estomas', definicion: 'agujeritos de las hojas.' }]);
+  assert.equal(d.consejo_final, 'Haz un dibujo del proceso.');
+  // Tabla de vocabulario y respuesta en JSON (como la API) también valen.
+  const t = Pro.parsearRespuesta('esquema', '# Tema\n## Ideas\n- Una idea larga con suficiente texto para ser un esquema de verdad y no un saludo.\n## Vocabulario\n| Término | Definición |\n|---|---|\n| Célula | unidad de vida |');
+  assert.deepEqual(t.vocabulario, [{ termino: 'Célula', definicion: 'unidad de vida' }]);
+  const j = Pro.parsearRespuesta('resumen', '```json\n{"titulo":"T","materia":"M","contenido_markdown":"## A\\n\\ntexto","lo_mas_importante":["x"]}\n```');
+  assert.equal(j.contenido_markdown, '## A\n\ntexto');
+  assert.throws(() => Pro.parsearRespuesta('resumen', 'Claro, aquí tienes.'), /no parece/);
+  assert.throws(() => Pro.parsearRespuesta('resumen', '  '), /No hay nada pegado/);
+});
+
+test('Claude Pro: leer ejercicios y guion de vídeo en JSON, también con pequeños fallos', () => {
+  const json = `Aquí tienes:\n\`\`\`json\n{ "titulo": "Fracciones", "materia": "Matemáticas", "preguntas": [
+    { "tipo": "opcion_multiple", "enunciado": "¿1/2 es igual a…?", "opciones": ["2/4", "1/3"], "respuesta_correcta": "2/4", "explicacion": "Porque sí", },
+    { "tipo": "verdadero_falso", "enunciado": "3/3 es 1", "respuesta_correcta": "Verdadero" },
+    { "tipo": "respuesta_corta", "enunciado": "Sin respuesta" },
+  ], }\n\`\`\``;
+  const d = Pro.parsearRespuesta('ejercicios', json);
+  assert.equal(d.titulo, 'Fracciones'); assert.equal(d.preguntas.length, 2, 'se quita la pregunta sin respuesta');
+  assert.deepEqual(d.preguntas[1].opciones, ['Verdadero', 'Falso']); assert.deepEqual(d.preguntas[0].pares, []);
+  assert.throws(() => Pro.parsearRespuesta('examen', '```json\n{"titulo":"x","preguntas":[{"tipo":"opcion'), /incompleta o cortada/);
+  assert.throws(() => Pro.parsearRespuesta('examen', '{"titulo":"x"}'), /no encuentro las preguntas/);
+  const g = Pro.parsearRespuesta('video', JSON.stringify(require('./guion-ejemplo')));
+  assert.equal(g.escenas[0].tipo, 'portada'); assert.ok(g.escenas.some((e) => e.tipo === 'pregunta'));
+});

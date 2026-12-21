@@ -1,5 +1,5 @@
 // EstudIA · Sello Sergio Moral — proceso principal de Electron.
-const { app, BrowserWindow, WebContentsView, ipcMain, dialog, session, shell, Menu, nativeImage } = require('electron');
+const { app, BrowserWindow, WebContentsView, ipcMain, dialog, session, shell, Menu, nativeImage, clipboard } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -19,6 +19,7 @@ const { recortarMuestra } = require('./src/muestra');
 const VG = require('./src/video-guion');
 const Video = require('./src/video');
 const Voz = require('./src/voz');
+const Pro = require('./src/pro');
 
 const NOMBRE_APP = 'EstudIA · Sello Sergio Moral';
 const LIMITE_MUESTRA = 2; // generaciones al día en modo muestra
@@ -831,13 +832,14 @@ function anotarVozGoogle(caracteres) {
 }
 
 let videoEnCurso = false;
-async function generarVideo({ perfil, reales, heredadas, opciones, extra, textosMat }) {
+async function generarVideo({ perfil, reales, heredadas, opciones, extra, textosMat, guionDado }) {
   if (videoEnCurso) throw new Error('Ya se está haciendo un vídeo. Espera a que termine.');
   videoEnCurso = true;
   const avisar = (p) => { if (ventana && !ventana.isDestroyed()) ventana.webContents.send('video:progreso', p); };
   try {
     let guion; let coste = 0; let tokens; let medicion;
-    if (opciones.motor === 'local') {
+    if (guionDado) guion = guionDado;
+    else if (opciones.motor === 'local') {
       avisar({ texto: 'Leyendo tus apuntes…' });
       const textos = [...await textosDe(reales, opciones.materia), ...textosMat];
       const datos = limpiar(generarLocal({ textos, tipo: 'resumen', perfil, opciones }));
@@ -871,7 +873,7 @@ async function generarVideo({ perfil, reales, heredadas, opciones, extra, textos
       guion, video: { ruta: salida, segundos: v.segundos, bytes: v.bytes, voz: v.motorVoz },
     };
     return store.addMaterial({
-      perfilId: perfil.id, tipo: 'video', datos, coste, ...(tokens ? { tokens, medicion, modelo: medicion.modelo } : { motor: 'local' }),
+      perfilId: perfil.id, tipo: 'video', datos, coste, ...(tokens ? { tokens, medicion, modelo: medicion.modelo } : { motor: guionDado ? 'pro' : 'local' }),
       materia: datos.materia, config: { duracion: opciones.duracion || 'medio', infantil: !!opciones.infantil }, aviso: v.aviso || undefined, ...extra,
     });
   } finally { videoEnCurso = false; avisar(null); }
@@ -905,9 +907,10 @@ ipcMain.handle('voz:get', () => {
 ipcMain.handle('voz:guardar', (_e, c) => {
   exigePadres();
   const v = cfgVoz();
-  store.data.voz = { motor: c.motor === 'google' ? 'google' : 'piper', vozGoogle: Voz.VOCES_GOOGLE.some((x) => x.id === c.vozGoogle) ? c.vozGoogle : v.vozGoogle,
+  const nueva = { motor: c.motor === 'google' ? 'google' : 'piper', vozGoogle: Voz.VOCES_GOOGLE.some((x) => x.id === c.vozGoogle) ? c.vozGoogle : v.vozGoogle,
     claveCifrada: c.borrarClave ? '' : c.clave ? cifrar(String(c.clave).trim()) : v.claveCifrada };
-  if (store.data.voz.motor === 'google' && !store.data.voz.claveCifrada) throw new Error('Para usar las voces de Google hace falta su clave.');
+  if (nueva.motor === 'google' && !nueva.claveCifrada) throw new Error('Para usar las voces de Google hace falta su clave.');
+  store.data.voz = nueva;
   store.save();
   return true;
 });
@@ -922,6 +925,113 @@ ipcMain.handle('voz:probar', async (_e, c = {}) => {
   Voz.escribirWav(r.trozos[0].muestras, tmp);
   const b64 = fs.readFileSync(tmp).toString('base64'); fs.rmSync(tmp, { force: true });
   return { wav: b64, motor: r.motor, aviso: r.aviso };
+});
+
+// ---------- Modo «Con mi Claude Pro» (copiar y pegar, sin API) ----------
+// La app NO maneja la app de Claude: prepara las instrucciones y los archivos, y la
+// persona los pega en su Claude, pulsa Enviar y copia la respuesta de vuelta.
+const pedidosPro = new Map();
+const TIPOS_PRO = ['resumen', 'esquema', 'ejercicios', 'examen', 'video'];
+const MAX_ADJUNTOS = 20; // claude.ai admite 20 archivos por mensaje
+
+// Las fotos y capturas se juntan en un PDF si hay demasiados archivos.
+async function imagenesAPDF(imagenes, destino) {
+  const e = (t) => String(t).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
+  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><style>@page { size: A4; margin: 8mm; } body { margin: 0; font-family: Arial, sans-serif; }
+    .p { page-break-after: always; height: 279mm; display: flex; flex-direction: column; } .p:last-child { page-break-after: auto; }
+    .n { font-size: 9pt; color: #555; margin-bottom: 2mm; } .p img { flex: 1; min-height: 0; object-fit: contain; width: 100%; }</style></head><body>
+    ${imagenes.map((im) => `<div class="p"><div class="n">${e(im.nombre)}</div><img src="${im.src}"></div>`).join('')}</body></html>`;
+  const w = new BrowserWindow({ show: false, webPreferences: { sandbox: true, javascript: false } });
+  const tmp = path.join(app.getPath('temp'), `estudia-pro-${Date.now()}.html`);
+  try {
+    fs.writeFileSync(tmp, html, 'utf8');
+    await w.loadFile(tmp);
+    fs.writeFileSync(destino, await w.webContents.printToPDF({ pageSize: 'A4', printBackground: true, margins: { marginType: 'none' } }));
+  } finally { w.destroy(); fs.rmSync(tmp, { force: true }); }
+}
+
+ipcMain.handle('pro:preparar', async (_e, { perfilId, tipo, fuentes, opciones = {} }) => {
+  exigeEntrada();
+  if (!TIPOS_PRO.includes(tipo)) throw new Error('Esto no se puede hacer con Claude Pro.');
+  if (estado.muestra && !TIPOS_MUESTRA.includes(tipo)) throw new Error('En el modo muestra solo se pueden hacer resúmenes y esquemas. Entra con la clave para usarlo todo.');
+  const perfil = store.listPerfiles().find((p) => p.id === perfilId);
+  if (!perfil) throw new Error('Elige primero un alumno.');
+  if (!fuentes || !fuentes.length) throw new Error('Añade al menos un archivo o página.');
+  const deMateriales = fuentes.filter((f) => f.tipo === 'material').map((f) => store.getMaterial(f.materialId)).filter(Boolean);
+  const normales = fuentes.filter((f) => f.tipo !== 'material');
+  const heredadas = deMateriales.flatMap((m) => m.fuentesGuardadas || []).filter((f) => !normales.some((n) => n.ruta === f.ruta));
+  const reales = [...normales, ...heredadas].map((f) => {
+    const real = ['captura-guardada', 'texto-guardado', 'archivo'].includes(f.tipo) ? recuperarFuente(f) : f;
+    if (!real && heredadas.includes(f)) return null;
+    if (!real) throw new Error(`"${f.nombre}" ya no está guardado. Quítalo de la lista.`);
+    return real;
+  }).filter(Boolean);
+  const guardadas = persistirFuentes(normales);
+  guardadas.forEach((g) => store.addApunte(perfil.id, g));
+  // Carpeta con los apuntes, para arrastrarlos al chat de Claude.
+  const carpeta = path.join(app.getPath('downloads'), 'EstudIA para Claude', new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-'));
+  fs.mkdirSync(carpeta, { recursive: true });
+  const archivos = []; const imagenes = []; const textos = [];
+  for (const f of reales) {
+    const base = nombreApunte(f.nombre).replace(/\.(pdf|docx|jpe?g|png|webp|txt)$/i, '');
+    if (f.tipo === 'captura') imagenes.push({ nombre: f.nombre, src: `data:image/png;base64,${f.png}`, base, png: f.png });
+    else if (f.tipo === 'texto') textos.push(`--- ${f.nombre} ---\n${f.texto}`);
+    else if (f.tipo === 'archivo' && fs.existsSync(f.ruta)) {
+      const ext = path.extname(f.ruta).toLowerCase();
+      if (/\.(jpe?g|png|webp)$/.test(ext)) imagenes.push({ nombre: f.nombre, src: `data:image/${ext === '.png' ? 'png' : ext === '.webp' ? 'webp' : 'jpeg'};base64,${fs.readFileSync(f.ruta).toString('base64')}`, base, ruta: f.ruta, ext });
+      else if (ext === '.txt') textos.push(`--- ${f.nombre} ---\n${fs.readFileSync(f.ruta, 'utf8')}`);
+      else { const d = rutaLibre(carpeta, base, ext); fs.copyFileSync(f.ruta, d); archivos.push(path.basename(d)); }
+    }
+  }
+  if (imagenes.length && archivos.length + imagenes.length > MAX_ADJUNTOS) {
+    const d = rutaLibre(carpeta, 'Páginas de los apuntes', '.pdf');
+    await imagenesAPDF(imagenes, d); archivos.push(path.basename(d));
+  } else {
+    for (const im of imagenes) {
+      const d = rutaLibre(carpeta, im.base, im.png ? '.png' : im.ext);
+      if (im.png) fs.writeFileSync(d, Buffer.from(im.png, 'base64')); else fs.copyFileSync(im.ruta, d);
+      archivos.push(path.basename(d));
+    }
+  }
+  for (const m of deMateriales) textos.push(`--- Material ya preparado: «${m.datos.titulo}» ---\n${textoDeMaterial(m.datos)}`);
+  for (const b of await bloquesDestacados(reales)) textos.push(b.text);
+  if (!archivos.length && !textos.length) throw new Error('No he podido leer esos apuntes.');
+  const prompt = Pro.construirPrompt({ tipo, perfil, opciones, archivos, textos });
+  clipboard.writeText(prompt);
+  const id = crypto.randomUUID();
+  const base = opciones.origen ? store.getMaterial(opciones.origen) : null;
+  pedidosPro.set(id, { perfilId: perfil.id, tipo, opciones, prompt, carpeta,
+    extra: base ? { fuentes: base.fuentes || [], fuentesGuardadas: base.fuentesGuardadas || [], online: true, origen: base.id }
+      : { fuentes: fuentes.map((f) => f.nombre), fuentesGuardadas: [...guardadas, ...heredadas], ...(opciones.online ? { online: true } : {}) } });
+  return { id, carpeta, archivos, letras: prompt.length };
+});
+ipcMain.handle('pro:copiar', (_e, id) => { const p = pedidosPro.get(id); if (!p) throw new Error('Vuelve a empezar.'); clipboard.writeText(p.prompt); return true; });
+ipcMain.handle('pro:carpeta', (_e, id) => { const p = pedidosPro.get(id); if (p) shell.openPath(p.carpeta); return true; });
+ipcMain.handle('pro:portapapeles', () => { exigeEntrada(); return clipboard.readText(); });
+ipcMain.handle('pro:abrirClaude', async (_e, donde) => {
+  if (donde === 'app') {
+    try { await shell.openExternal('claude://claude.ai/new'); return 'app'; } catch (_) { /* sin la app de escritorio: se abre en el navegador */ }
+  }
+  await shell.openExternal('https://claude.ai/new');
+  return 'web';
+});
+ipcMain.handle('pro:importar', async (_e, { id, texto }) => {
+  exigeEntrada();
+  const p = pedidosPro.get(id);
+  if (!p) throw new Error('Este pedido ya no existe. Vuelve a pulsar el botón para empezar.');
+  const perfil = store.listPerfiles().find((x) => x.id === p.perfilId);
+  const resultado = Pro.parsearRespuesta(p.tipo, texto);
+  let mat;
+  if (p.tipo === 'video') mat = await generarVideo({ perfil, reales: [], heredadas: [], opciones: p.opciones, extra: p.extra, textosMat: [], guionDado: resultado });
+  else {
+    let datos = conJuegos(limpiar(resultado), p.opciones);
+    if (estado.muestra) datos = recortarMuestra(datos);
+    mat = store.addMaterial({ muestra: estado.muestra || undefined, perfilId: perfil.id, tipo: p.tipo, datos, coste: 0, motor: 'pro', materia: p.opciones.materia || datos.materia || '',
+      config: { numPreguntas: p.opciones.numPreguntas || null, dificultad: p.opciones.dificultad || null, tiposPregunta: p.opciones.tiposPregunta || null, infantil: !!p.opciones.infantil, juegos: !!p.opciones.juegos },
+      ...p.extra });
+  }
+  pedidosPro.delete(id);
+  return mat;
 });
 
 // ---------- «Mejorar este resumen» (cambios sucesivos, con deshacer) ----------
