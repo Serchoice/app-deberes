@@ -51,11 +51,7 @@ async function fuenteABloques(fuente) {
         { type: 'text', text: `Imagen: ${nombre}` },
         { type: 'image', source: { type: 'base64', media_type: IMG_TYPES[path.extname(ruta).toLowerCase()], data: fs.readFileSync(ruta).toString('base64') } },
       ];
-    case 'docx': {
-      const mammoth = require('mammoth');
-      const { value } = await mammoth.extractRawText({ path: ruta });
-      return [{ type: 'text', text: `Contenido del documento Word "${nombre}":\n\n${value}` }];
-    }
+    case 'docx': return docxABloques(ruta, nombre);
     case 'txt':
       return [{ type: 'text', text: `Contenido de "${nombre}":\n\n${fs.readFileSync(ruta, 'utf8')}` }];
     case 'doc':
@@ -65,4 +61,31 @@ async function fuenteABloques(fuente) {
   }
 }
 
-module.exports = { fuenteABloques, tipoDeArchivo };
+// Word: se conserva la estructura (títulos, negritas, listas y TABLAS) pasándolo
+// a HTML, y las imágenes del documento se envían aparte para que la IA las vea.
+const IMG_MIME = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+async function docxABloques(ruta, nombre, maxImagenes = 20) {
+  const mammoth = require('mammoth');
+  const imagenes = [];
+  const { value } = await mammoth.convertToHtml({ path: ruta }, {
+    convertImage: mammoth.images.imgElement(async (img) => {
+      const datos = await img.read('base64');
+      // Se ignoran iconos y adornos muy pequeños.
+      if (IMG_MIME.includes(img.contentType) && datos.length > 6000 && imagenes.length < maxImagenes) {
+        imagenes.push({ tipo: img.contentType, datos });
+        return { src: '', alt: `[Imagen ${imagenes.length}]` };
+      }
+      return { src: '', alt: '' };
+    }),
+  });
+  const html = value.replace(/<img [^>]*alt="([^"]*)"[^>]*\/?>/g, (_m, alt) => (alt ? ` ${alt} ` : ''));
+  return [
+    { type: 'text', text: `Contenido del documento Word "${nombre}" en HTML (se conservan títulos, negritas, listas y tablas; las imágenes van a continuación con su número):\n\n${html}` },
+    ...imagenes.flatMap((im, i) => [
+      { type: 'text', text: `[Imagen ${i + 1}] del documento "${nombre}":` },
+      { type: 'image', source: { type: 'base64', media_type: im.tipo, data: im.datos } },
+    ]),
+  ];
+}
+
+module.exports = { fuenteABloques, tipoDeArchivo, docxABloques };

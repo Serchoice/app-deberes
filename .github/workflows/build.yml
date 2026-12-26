@@ -16,7 +16,10 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # Voz gratuita para los vídeos (Piper + voz española), que va dentro del instalador
+      - run: node scripts/preparar-voz.js
       - run: npm test
+      - run: node test/windows-correo.js
       - run: npx electron-builder --win nsis portable --publish never
       - uses: actions/upload-artifact@v4
         with:
