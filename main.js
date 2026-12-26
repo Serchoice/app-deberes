@@ -644,6 +644,17 @@ ipcMain.handle('materiales:resultado', (_e, id, r) => { exigeEntrada(); store.ad
 // Test online: se anota cada respuesta al momento (aunque el alumno salga a medias).
 ipcMain.handle('materiales:respuesta', (_e, id, i, ok) => { exigeCompleto(); return store.anotarRespuesta(id, i, ok); });
 
+// Matemáticas: las cuentas se hacen en la pantalla (renderer/mates.js); aquí solo se guardan.
+ipcMain.handle('mates:progreso', (_e, perfilId) => { exigeCompleto(); return store.progresoMates(perfilId); });
+ipcMain.handle('mates:anotar', (_e, { perfilId, tema, nivel, bien, total }) => { exigeCompleto(); return store.anotarMates(perfilId, tema, nivel, bien, total); });
+ipcMain.handle('mates:ficha', (_e, { perfilId, titulo, preguntas }) => {
+  exigeCompleto();
+  const perfil = store.listPerfiles().find((p) => p.id === perfilId);
+  if (!perfil) throw new Error('Elige primero un alumno.');
+  const datos = limpiar({ titulo: String(titulo).slice(0, 80), materia: 'Matemáticas', nivel: perfil.curso || '', introduccion: '', lo_mas_importante: [], preguntas: (preguntas || []).slice(0, 30), consejo_final: '' });
+  return store.addMaterial({ perfilId: perfil.id, tipo: 'ejercicios', datos, coste: 0, motor: 'local', materia: 'Matemáticas', config: { numPreguntas: datos.preguntas.length } });
+});
+
 ipcMain.handle('archivos:elegir', async () => {
   exigeEntrada();
   const r = await dialog.showOpenDialog(ventana, {
@@ -816,6 +827,7 @@ ipcMain.handle('generar', async (_e, { perfilId, tipo, fuentes, opciones }) => {
   guardadas.forEach((g) => store.addApunte(perfil.id, g));
   const extra = { fuentes: fuentes.map((f) => f.nombre), fuentesGuardadas: [...guardadas, ...heredadas] };
   if (tipo === 'video') return generarVideo({ perfil, reales, heredadas, opciones, extra, textosMat });
+  if (tipo === 'mates' && opciones.motor === 'local') throw new Error('Para explicar un problema escrito hace falta Con IA o Claude Pro.');
   if (opciones.motor === 'local') return generarSinIA({ perfil, tipo, reales, opciones, extra, textosExtra: textosMat });
   const bloques = [];
   for (const real of reales) {
@@ -944,7 +956,7 @@ ipcMain.handle('voz:probar', async (_e, c = {}) => {
 // La app NO maneja la app de Claude: prepara las instrucciones y los archivos, y la
 // persona los pega en su Claude, pulsa Enviar y copia la respuesta de vuelta.
 const pedidosPro = new Map();
-const TIPOS_PRO = ['resumen', 'esquema', 'ejercicios', 'examen', 'test', 'video'];
+const TIPOS_PRO = ['resumen', 'esquema', 'ejercicios', 'examen', 'test', 'video', 'mates'];
 const MAX_ADJUNTOS = 20; // claude.ai admite 20 archivos por mensaje
 
 // Las fotos y capturas se juntan en un PDF si hay demasiados archivos.
@@ -1027,7 +1039,7 @@ ipcMain.handle('pro:portapapeles', () => { exigeEntrada(); return clipboard.read
 ipcMain.handle('pro:hayRespuesta', (_e, id) => {
   exigeEntrada();
   const p = pedidosPro.get(id);
-  if (!p || !['test', 'examen', 'ejercicios', 'video'].includes(p.tipo)) return false;
+  if (!p || !['test', 'examen', 'ejercicios', 'video', 'mates'].includes(p.tipo)) return false;
   const texto = clipboard.readText();
   if (!texto || texto.includes('=== CÓMO TIENES QUE TRABAJAR ===') || !(p.tipo === 'video' ? /"escenas"\s*:/ : /"preguntas"\s*:/).test(texto)) return false;
   try { const r = Pro.parsearRespuesta(p.tipo, texto); return !!(r.escenas || r.preguntas).length; } catch (_) { return false; }

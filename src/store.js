@@ -183,6 +183,7 @@ class Store {
   deletePerfil(id) {
     this.data.perfiles = this.data.perfiles.filter((p) => p.id !== id);
     this.data.materiales = this.data.materiales.filter((m) => m.perfilId !== id);
+    if (this.data.mates) delete this.data.mates[id];
     this.save();
   }
 
@@ -218,6 +219,17 @@ class Store {
     m.progreso = anotar(m.progreso || {}, i, !!ok);
     this.save();
     return m.progreso;
+  }
+
+  // Matemáticas: aciertos a la primera por alumno, tema y nivel.
+  progresoMates(perfilId) { return ((this.data.mates || {})[perfilId]) || {}; }
+  anotarMates(perfilId, tema, nivel, bien, total) {
+    const t = Math.max(0, Math.min(100, Math.round(Number(total)) || 0)); const b = Math.max(0, Math.min(t, Math.round(Number(bien)) || 0));
+    if (!t || !/^[a-z]+$/.test(tema) || ![1, 2, 3].includes(nivel) || !this.data.perfiles.some((p) => p.id === perfilId)) return this.progresoMates(perfilId);
+    const m = { ...(this.data.mates || {}) }; const mio = { ...(m[perfilId] || {}) }; const antes = (mio[tema] || {})[nivel] || { bien: 0, total: 0 };
+    mio[tema] = { ...(mio[tema] || {}), [nivel]: { bien: antes.bien + b, total: antes.total + t } };
+    m[perfilId] = mio; this.data.mates = m; this.save();
+    return mio;
   }
 
   addResultado(materialId, resultado) {

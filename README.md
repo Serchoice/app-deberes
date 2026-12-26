@@ -34,6 +34,16 @@ Pestaña **🎬 Vídeo** del paso 2: se elige la duración (unos 3, 6 o 10 minut
 - **Voces de Google (opcional)**: ⚙ Ajustes → 🎬 Voz de los vídeos. Hace falta una clave de Google Cloud con la API *Cloud Text-to-Speech* activada. Google regala 1 millón de letras al mes; un vídeo de 6 minutos usa unas 5.000.
 - El vídeo se monta con ffmpeg (incluido, paquete `ffmpeg-static`).
 
+## Matemáticas paso a paso
+
+Botón «Entrar en Matemáticas» de la pantalla principal:
+
+1. **Explícame una operación**: se escribe (`845 : 7`, `3/4 + 5/6`, `2x + 3 = 11`…) y la app la hace paso a paso. Con «Hacerla juntos» el alumno contesta cada paso antes de verlo. Admite sumas, restas, multiplicaciones, divisiones, decimales, fracciones, operaciones combinadas, porcentajes, mcm y mcd y ecuaciones de primer grado.
+2. **Aprende a resolver problemas**: problemas guiados (datos, qué piden, plan, cuenta, comprobación). Para un problema de los deberes, escrito o en foto, lo explica Claude (con IA o con Claude Pro) y añade 5 parecidos para practicar.
+3. **Practica**: 11 temas con 3 niveles, en el ordenador o en una ficha para imprimir. Cada ejercicio se puede ver paso a paso y se guarda el progreso.
+
+Las cuentas las hace la propia app con números exactos (`renderer/mates.js`), sin Internet y sin gasto. Solo «Explícame este problema» usa Claude.
+
 ## Para desarrolladores
 ```
 npm install

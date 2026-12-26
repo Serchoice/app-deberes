@@ -185,7 +185,7 @@ function construirDocx(mat, opciones = {}) {
   }
   const preguntas = d.preguntas || [];
   if (preguntas.length) {
-    hijos.push(h(mat.tipo === 'resumen' ? 'Repaso rápido' : mat.tipo === 'examen' || mat.tipo === 'test' ? 'Preguntas' : 'Ejercicios'));
+    hijos.push(h(mat.tipo === 'mates' ? 'Ahora tú: problemas parecidos' : mat.tipo === 'resumen' ? 'Repaso rápido' : mat.tipo === 'examen' || mat.tipo === 'test' ? 'Preguntas' : 'Ejercicios'));
     preguntas.forEach((q, i) => {
       const enun = q.tipo === 'pronunciacion' ? `Lee en voz alta: "${q.enunciado}"${q.pista ? ' (' + q.pista + ')' : ''}` : q.enunciado;
       hijos.push(new Paragraph({ spacing: { before: 160 }, keepNext: true, children: [t(`${i + 1}. `, { bold: true, size: 22, color: AZUL }), t(enun, { bold: true, size: 22 })] }));

@@ -26,6 +26,9 @@ module.exports = function arrancar(onBody) {
         salida = { titulo: 'Test simulado', materia: 'Ciencias', lo_mas_importante: ['Idea clave'], preguntas: Array.from({ length: n }, (_, i) => ({ enunciado: `¿Pregunta de test ${i + 1}?`, opciones: [`buena ${i + 1}`, 'mala A', 'mala B', 'mala C'], explicacion: `Explicación ${i + 1}`, pista: 'Piensa', apartado: 'Tema' })) };
       } else if (props.includes('"cambios"')) {
         salida = { cambios: [{ accion: 'insertar_despues', buscar: 'Los seres vivos nacen, crecen, se reproducen y mueren.', texto: '\n\n*Ejemplo:* una planta de judías nace de una semilla.' }], contenido_completo: '', lo_mas_importante: [], explicacion: 'He añadido un ejemplo.' };
+      } else if (/enseñar a PENSAR los problemas/.test(JSON.stringify(b.system))) {
+        salida = { titulo: 'Repartir en cajas', materia: 'Matemáticas', nivel: '5º', lo_mas_importante: ['Primero los datos, luego el plan'], contenido_markdown: '## 1. Entender el problema\n\nHay 96 huevos y cajas de 12.\n\n## 3. Hacer las cuentas\n\n```\n96 | 12\n 0 | 8\n```', vocabulario: [], consejo_final: '',
+          preguntas: Array.from({ length: 5 }, (_, i) => ({ tipo: 'respuesta_corta', enunciado: `Reparte ${(i + 2) * 6} entre 6`, opciones: [], respuesta_correcta: String(i + 2), respuestas_aceptadas: [], pista: 'Piensa en grupos', explicacion: 'Se divide', pares: [], palabras: [] })) };
       } else if (props.includes('contenido_markdown')) {
         salida = { titulo: 'Los seres vivos', materia: 'Ciencias', nivel: '5º', lo_mas_importante: ['Los seres vivos realizan las funciones vitales'],
           contenido_markdown: '## 1. Las funciones vitales\n\nLos seres vivos nacen, crecen, se reproducen y mueren.\n\n- **Nutrición**: obtener energía.\n- **Relación**: responder a estímulos.\n\n> **Recuerda:** la **célula** es la unidad más pequeña de vida.\n\n## 2. Clasificación\n\n| Reino | Ejemplo |\n|---|---|\n| Animales | perro |\n| Plantas | pino |\n',

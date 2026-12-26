@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld('api', {
   examenOnline: inv('examenOnline'),
   exportar: inv('exportar'),
   imprimir: inv('imprimir'),
+  mates: { progreso: inv('mates:progreso'), anotar: inv('mates:anotar'), ficha: inv('mates:ficha') },
   abrirAulaVirtual: inv('nav:abrir'),
   onFuente: (cb) => ipcRenderer.on('fuente:nueva', (_e, f) => cb(f)),
   onVideoProgreso: (cb) => ipcRenderer.on('video:progreso', (_e, p) => cb(p)),

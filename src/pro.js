@@ -8,7 +8,7 @@ const VG = require('./video-guion');
 const T = require('./test-online');
 
 const esDoc = (tipo) => tipo === 'resumen' || tipo === 'esquema';
-const NOMBRE = { resumen: 'un resumen', esquema: 'un esquema', ejercicios: 'una hoja de ejercicios', examen: 'un examen', test: 'un banco de preguntas tipo test', video: 'el guion de un vídeo' };
+const NOMBRE = { resumen: 'un resumen', esquema: 'un esquema', ejercicios: 'una hoja de ejercicios', examen: 'un examen', test: 'un banco de preguntas tipo test', video: 'el guion de un vídeo', mates: 'que me expliques un problema de matemáticas' };
 
 const FORMATO_DOC = (tipo) => [
   'FORMATO DE LA RESPUESTA (muy importante: la app EstudIA lee tu respuesta automáticamente):',
@@ -46,6 +46,12 @@ const EJEMPLO_GUION = {
   ],
 };
 
+const EJEMPLO_MATES = {
+  titulo: 'De qué trata', materia: 'Matemáticas', nivel: 'Curso', contenido_markdown: '## 1. Entender el problema\n\n…', lo_mas_importante: ['…'], vocabulario: [{ termino: '…', definicion: '…' }],
+  preguntas: [{ tipo: 'respuesta_corta', enunciado: '…', opciones: [], respuesta_correcta: '12', respuestas_aceptadas: ['12 €'], pista: '…', explicacion: '…', pares: [], palabras: [] }],
+  consejo_final: '…',
+};
+
 // Texto completo que se copia al portapapeles para pegarlo en Claude.
 function construirPrompt({ tipo, perfil, opciones = {}, archivos = [], textos = [] }) {
   let instrucciones; let pedido; let formato;
@@ -53,6 +59,10 @@ function construirPrompt({ tipo, perfil, opciones = {}, archivos = [], textos = 
     instrucciones = VG.systemPromptGuion(perfil, opciones);
     pedido = VG.peticionGuion(opciones);
     formato = FORMATO_JSON(EJEMPLO_GUION, 'Escribe el guion ENTERO en una sola respuesta, con todas las escenas, sin parar a medias ni resumir.');
+  } else if (tipo === 'mates') {
+    instrucciones = AI.systemPromptMates(perfil);
+    pedido = AI.peticionMates(opciones);
+    formato = FORMATO_JSON(EJEMPLO_MATES, 'En "contenido_markdown" escribe los saltos de línea como \\n.');
   } else if (tipo === 'test') {
     instrucciones = AI.systemPromptTest(perfil);
     pedido = AI.peticionTest(opciones);
@@ -162,6 +172,12 @@ function parsearGuion(texto) {
   return VG.limpiarGuion(g);
 }
 
+function parsearMates(texto) {
+  const d = extraerJSON(texto);
+  if (!d || !d.contenido_markdown) throw new Error('En la respuesta no encuentro la explicación del problema. Comprueba que has copiado la respuesta entera de Claude.');
+  return AI.limpiar(completarDoc(d));
+}
+
 function parsearTest(texto) {
   const d = extraerJSON(texto);
   if (!d || !Array.isArray(d.preguntas)) throw new Error('En la respuesta no encuentro las preguntas. Comprueba que has copiado la respuesta entera de Claude.');
@@ -173,6 +189,7 @@ function parsearRespuesta(tipo, texto) {
   if (!String(texto || '').trim()) throw new Error('No hay nada pegado. En Claude pulsa el botón «Copiar» de la respuesta y vuelve a intentarlo.');
   if (tipo === 'video') return parsearGuion(texto);
   if (tipo === 'test') return parsearTest(texto);
+  if (tipo === 'mates') return parsearMates(texto);
   if (esDoc(tipo)) return parsearDoc(texto, tipo);
   return parsearPreguntas(texto);
 }

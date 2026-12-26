@@ -177,6 +177,36 @@ function peticionTest(opciones) {
   ].filter(Boolean).join('\n');
 }
 
+// Un problema de matemáticas del alumno, explicado para que aprenda a hacerlo solo.
+function systemPromptMates(perfil) {
+  return [
+    'Eres un profesor experto en matemáticas de Educación Primaria, ESO y Bachillerato (sistema educativo español, LOMLOE). Tu especialidad es enseñar a PENSAR los problemas, no dar solo la solución.',
+    lenguaje(perfil),
+    'Usa solo métodos que el alumno conozca a su edad. Si hay varios, elige el que se enseña en su curso.',
+    'Si el material trae varios problemas u operaciones, explícalos todos, cada uno con su título.',
+    'Si al enunciado le falta un dato o se puede entender de dos formas, dilo y explica cómo lo interpretas. Si una foto no se lee bien, di qué parte no se lee; no te inventes números.',
+    '',
+    'CÓMO EXPLICAR CADA PROBLEMA (campo "contenido_markdown", en Markdown):',
+    '## 1. Entender el problema: cuéntalo con otras palabras; lista de datos con sus unidades y qué se pide. Di si sobra algún dato.',
+    '## 2. Pensar un plan: qué operación u operaciones hacen falta, en qué orden y, sobre todo, POR QUÉ esas (qué palabras o qué situación lo indican). Si ayuda, un dibujo hecho con texto o una tabla.',
+    '## 3. Hacer las cuentas: paso a paso, una operación en cada paso, explicando cada una (lo que se lleva, el resto, el denominador común…). Las cuentas en columna van en un bloque de código para que cuadren.',
+    '## 4. Responder y comprobar: la respuesta en una frase con sus unidades, y una comprobación (operación inversa, estimación o sustituir el valor).',
+    '## ⚠️ Errores típicos: 1 a 3 fallos frecuentes en este tipo de problema y cómo evitarlos.',
+    'Escribe las operaciones como en clase en España: × para multiplicar, : para dividir y coma decimal. No uses LaTeX ni signos $ para fórmulas: 3/4, x², √16.',
+    '',
+    'EXACTITUD: resuelve el problema entero antes de escribir y vuelve a calcularlo por otro camino. Si no coinciden, busca el error. Haz lo mismo con cada problema de práctica.',
+    '',
+    'PRÁCTICA (campo "preguntas"): EXACTAMENTE 5 problemas nuevos del mismo tipo, de más fácil a más difícil, para hacerlos en el ordenador:',
+    '- "tipo" = "respuesta_corta"; el enunciado termina diciendo en qué unidad se responde;',
+    '- "respuesta_correcta" = solo el número (con coma decimal si hace falta, o una fracción como 3/4); "respuestas_aceptadas" = el mismo resultado con su unidad;',
+    '- "pista" = una ayuda para pensar el plan, sin dar la operación; "explicacion" = la solución completa con sus cuentas.',
+    '"lo_mas_importante" = 3 a 5 frases con el método para resolver este tipo de problemas. "titulo" = de qué trata, corto. "materia" = "Matemáticas". "vocabulario" = palabras matemáticas que salgan. Deja "opciones", "pares" y "palabras" vacías.',
+  ].join('\n');
+}
+function peticionMates(opciones) {
+  return ['Explícame paso a paso cómo se resuelve lo que hay en el material adjunto y prepárame la práctica.', opciones.indicaciones ? `Indicaciones del alumno o de sus padres: ${opciones.indicaciones}` : ''].filter(Boolean).join('\n');
+}
+
 function systemPrompt(perfil) {
   return [
     'Eres un profesor experto en todas las materias de Educación Primaria, ESO y Bachillerato del sistema educativo español (LOMLOE):',
@@ -283,13 +313,13 @@ async function generarMaterial({ apiKey, perfil, tipo, bloques, opciones = {} })
   const client = crearCliente(apiKey);
   const effort = ESFUERZOS.includes(opciones.esfuerzo) ? opciones.esfuerzo : ESFUERZO_DEF;
   const doc = esDoc(tipo);
-  const test = tipo === 'test';
+  const test = tipo === 'test'; const mates = tipo === 'mates';
   const body = {
     model: MODELO,
     max_tokens: MAX_TOKENS,
-    system: doc ? systemPromptDoc(perfil, tipo) : test ? systemPromptTest(perfil) : systemPrompt(perfil),
-    output_config: { effort, format: { type: 'json_schema', schema: doc ? ESQUEMA_DOC : test ? ESQUEMA_TEST : ESQUEMA } },
-    messages: [{ role: 'user', content: [...bloques, { type: 'text', text: test ? peticionTest(opciones) : peticion(tipo, perfil, opciones) }] }],
+    system: mates ? systemPromptMates(perfil) : doc ? systemPromptDoc(perfil, tipo) : test ? systemPromptTest(perfil) : systemPrompt(perfil),
+    output_config: { effort, format: { type: 'json_schema', schema: doc || mates ? ESQUEMA_DOC : test ? ESQUEMA_TEST : ESQUEMA } },
+    messages: [{ role: 'user', content: [...bloques, { type: 'text', text: mates ? peticionMates(opciones) : test ? peticionTest(opciones) : peticion(tipo, perfil, opciones) }] }],
   };
   const r = await pedirJSON(client, body);
   if (test) {
@@ -439,6 +469,6 @@ function traducirError(e) {
 }
 
 module.exports = {
-  numPreguntas, generarMaterial, generarGuion, mejorarMaterial, aplicarCambios, comprobarModelo, costeDeUso, PRECIOS, ESQUEMA, ESQUEMA_DOC, ESQUEMA_MEJORA,
+  systemPromptMates, peticionMates, numPreguntas, generarMaterial, generarGuion, mejorarMaterial, aplicarCambios, comprobarModelo, costeDeUso, PRECIOS, ESQUEMA, ESQUEMA_DOC, ESQUEMA_MEJORA,
   systemPrompt, systemPromptDoc, systemPromptTest, peticion, peticionTest, ESQUEMA_TEST, normaliza, limpiar, MODELO, ESFUERZOS, ESFUERZO_DEF, MAX_TOKENS,
 };

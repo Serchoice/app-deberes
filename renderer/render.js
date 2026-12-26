@@ -31,7 +31,7 @@
     return mdInst.parse(String(texto || ''));
   }
 
-  const NOMBRES = { resumen: 'Resumen', esquema: 'Esquema', ejercicios: 'Hoja de ejercicios', examen: 'Examen', test: 'Test', paginas: 'Páginas del libro', video: 'Vídeo para estudiar' };
+  const NOMBRES = { resumen: 'Resumen', esquema: 'Esquema', ejercicios: 'Hoja de ejercicios', examen: 'Examen', test: 'Test', paginas: 'Páginas del libro', video: 'Vídeo para estudiar', mates: 'Problema explicado' };
 
   const ETIQ_JUEGO = { unir: '🔗 Unir', sopa_letras: '🔎 Sopa de letras', completar_palabra: '🔤 Completa la palabra', ordenar_frase: '🧩 Ordena la frase' };
 
@@ -64,6 +64,8 @@
         `<li><span class="casilla"></span> ${String.fromCharCode(97 + j)}) ${esc(o)}</li>`).join('')}</ul>`;
     } else if (p.tipo === 'pronunciacion') {
       cuerpo = `<p class="pron">🔊 Lee en voz alta: <b>${esc(p.enunciado)}</b>${p.pista ? ` <i>(${esc(p.pista)})</i>` : ''}</p>`;
+    } else if (p.mates) {
+      cuerpo = '<div class="hueco-cuenta"></div>'; // espacio en blanco para hacer la cuenta
     } else if (conHueco) {
       cuerpo = '<div class="lineas"><div></div><div></div></div>';
     }
@@ -123,8 +125,8 @@
 
     const preguntas = d.preguntas || [];
     if (preguntas.length) {
-      const titulo = tipo === 'resumen' ? 'Repaso rápido' : tipo === 'examen' || tipo === 'test' ? 'Preguntas' : 'Ejercicios';
-      partes.push(`<section class="preguntas${opciones.dosColumnas ? ' dos-col' : ''}"><h2>${titulo}</h2><ol>${preguntas.map((p, i) => preguntaHTML(p, i, true)).join('')}</ol></section>`);
+      const titulo = tipo === 'mates' ? 'Ahora tú: problemas parecidos' : tipo === 'resumen' ? 'Repaso rápido' : tipo === 'examen' || tipo === 'test' ? 'Preguntas' : 'Ejercicios';
+      partes.push(`<section class="preguntas${opciones.dosColumnas || (preguntas.every((p) => p.mates && p.mates.expr)) ? ' dos-col' : ''}"><h2>${titulo}</h2><ol>${preguntas.map((p, i) => preguntaHTML(p, i, true)).join('')}</ol></section>`);
       if (opciones.conSoluciones) partes.push(solucionesHTML(preguntas, tipo === 'test'));
     }
 
@@ -140,6 +142,7 @@
   // Marca de agua repetida para el modo muestra.
   const MARCA = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="360" height="220"><text x="20" y="140" transform="rotate(-25 180 110)" font-family="Arial" font-size="30" font-weight="700" fill="rgba(200,0,0,0.13)">MUESTRA · EstudIA</text></svg>');
   const CSS_IMPRESION = `
+    .hueco-cuenta { height: 34mm; }
     .pagina-libro { margin: 0 0 6mm; page-break-inside: avoid; break-inside: avoid; }
     .pagina-libro + .pagina-libro { page-break-before: always; break-before: page; }
     .pagina-libro figcaption { font-size: 9pt; color: #666; margin-bottom: 2mm; }

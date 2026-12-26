@@ -61,6 +61,11 @@
         <p class="nota" id="sinFuentes">Todavía no has añadido nada.</p>
         <p class="nota" id="notaFuentes" hidden>Solo se usan los apuntes marcados ✔.</p>
       </div>
+      <div class="tarjeta solo-completo tarjeta-mates">
+        <h2>🧮 Matemáticas paso a paso</h2>
+        <p class="nota">Aprende a hacer cualquier operación, a resolver problemas y practica. No hacen falta apuntes.</p>
+        <button class="btn grande" id="btnMates">Entrar en Matemáticas</button>
+      </div>
       <div class="tarjeta">
         <h2>2. ¿Qué quieres preparar?</h2>
         <div class="motor" id="motor">
@@ -157,6 +162,41 @@
   </div>
 </section>
 
+<!-- MATEMÁTICAS -->
+<section id="mates" class="pantalla" hidden>
+  <header class="barra">
+    <div class="logo peq">Estud<span>IA</span> <small>· Sello Sergio Moral</small></div>
+    <div class="quien">🧮 Matemáticas paso a paso</div>
+    <div><button class="btn sec" id="btnSalirMates">⬅ Volver</button></div>
+  </header>
+  <div class="mates-rejilla">
+    <div class="tarjeta">
+      <h2>1. Explícame una operación</h2>
+      <label for="mtOperacion">Escribe la tuya</label>
+      <input id="mtOperacion" autocomplete="off" placeholder="845 : 7">
+      <div class="mates-ejemplos" id="mtEjemplos"><button>845 : 7</button><button>347 × 26</button><button>1000 − 387</button><button>3/4 + 5/6</button><button>(3 + 5) × 2 − 4</button><button>25 % de 80</button><button>mcm 12, 18</button><button>2x + 3 = 11</button></div>
+      <label class="opcion-check"><input type="checkbox" id="mtDecimales"> En las divisiones, sacar decimales</label>
+      <div class="fila"><button class="btn" id="mtVer">👣 Explícamelo</button><button class="btn sec" id="mtJuntos">✍️ Hacerla juntos</button></div>
+      <p class="error" id="mtError" role="status"></p>
+    </div>
+    <div class="tarjeta">
+      <h2>2. Aprende a resolver problemas</h2>
+      <p class="nota">Un problema guiado: buscar los datos, saber qué te piden, elegir la operación, hacer la cuenta y comprobar.</p>
+      <button class="btn" id="mtGuiado">🕵️ Ponme un problema y lo hacemos juntos</button>
+      <label for="mtProblema" style="margin-top:14px">Explícame este problema (el de tus deberes)</label>
+      <textarea id="mtProblema" rows="4" placeholder="Copia aquí el enunciado"></textarea>
+      <label class="opcion-check"><input type="checkbox" id="mtApuntes"> Usar también los apuntes marcados <small>(por ejemplo, una foto del problema)</small></label>
+      <div class="fila"><button class="btn" id="mtIA">🤖 Con IA</button><button class="btn sec" id="mtPro">🤝 Con mi Claude Pro</button></div>
+      <p class="error" id="mtProbError" role="status"></p>
+    </div>
+  </div>
+  <div class="tarjeta" id="mtExplica" hidden></div>
+  <div class="tarjeta">
+    <div class="cab-materiales"><h2>3. Practica</h2><label>Nivel <select id="mtNivel"><option value="1">Fácil</option><option value="2">Normal</option><option value="3">Difícil</option></select></label></div>
+    <div class="mates-temas" id="mtTemas"></div>
+  </div>
+</section>
+
 <!-- EXAMEN ONLINE -->
 <section id="quiz" class="pantalla" hidden>
   <header class="barra">
@@ -191,6 +231,8 @@
 <script src="render.js"></script>
 <script src="sonidos.js"></script>
 <script src="entrenar.js"></script>
+<script src="mates.js"></script>
 <script src="app.js"></script>
+<script src="mates-ui.js"></script>
 </body>
 </html>

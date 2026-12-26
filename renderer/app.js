@@ -1,4 +1,4 @@
-/* global Render, Sonidos, Entrenar */
+/* global Render, Sonidos, Entrenar, Mates, abrirMates, practicarMates, verPasos, explicacionDe */
 // Interfaz principal de EstudIA · Sello Sergio Moral.
 const $ = (id) => document.getElementById(id);
 const esc = Render.esc;
@@ -705,7 +705,7 @@ async function trasGenerar(mat, tipo) {
 
 async function cargarMateriales() {
   S.materiales = await api.materiales.list(S.perfil.id);
-  const ic = { resumen: '📘', esquema: '🧭', ejercicios: '✏️', examen: '📝', test: '✅', paginas: '🖼️', video: '🎬' };
+  const ic = { resumen: '📘', esquema: '🧭', ejercicios: '✏️', examen: '📝', test: '✅', paginas: '🖼️', video: '🎬', mates: '🧮' };
   $('listaMateriales').innerHTML = S.materiales.length ? S.materiales.map((m) => {
     const ult = (m.resultados || []).slice(-1)[0];
     return `<li data-id="${m.id}" class="${S.material && S.material.id === m.id ? 'activo' : ''}"><span>${ic[m.tipo] || '📄'}</span><div class="info-mat">${esc(m.datos.titulo)}
@@ -854,7 +854,7 @@ $('btnSaltarDescanso').onclick = () => { $('descanso').hidden = true; iniciarDes
 
 // ======================= EXAMEN ONLINE =======================
 // Q.test: { id, modo } cuando es un «Test online»; Q.elegidas: respuestas del modo examen.
-const Q = { preguntas: [], i: 0, intento: 0, puntos: 0, detalle: [], test: null, elegidas: [] };
+const Q = { preguntas: [], i: 0, intento: 0, puntos: 0, detalle: [], test: null, elegidas: [], mates: null };
 
 function normaliza(s) {
   return String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
@@ -864,14 +864,20 @@ function normaliza(s) {
 function esCorrecta(p, resp) {
   const r = normaliza(resp);
   if (!r) return false;
+  // Números: se comparan por su valor (3,5 no es 35; 6/8 es lo mismo que 3/4; 1.234 es 1234).
+  const unidad = (x) => (String(x).match(/[a-zñ€%°º]+[²³]?$/i) || [''])[0].toLowerCase();
+  if (Mates.numero(p.respuesta_correcta) && Mates.numero(resp)) {
+    const dadas = [p.respuesta_correcta, ...(p.respuestas_aceptadas || [])]; const u = unidad(resp);
+    return dadas.some((v) => Mates.igual(resp, v)) && (!u || !unidad(p.respuesta_correcta) || dadas.some((v) => unidad(v) === u));
+  }
   const validas = [p.respuesta_correcta, ...(p.respuestas_aceptadas || [])].map(normaliza);
   if (validas.includes(r)) return true;
   const num = (x) => Number(String(x).replace(',', '.'));
   return !Number.isNaN(num(r)) && validas.some((v) => !Number.isNaN(num(v)) && Math.abs(num(v) - num(r)) < 1e-9);
 }
 
-function empezarQuiz(preguntas, desordenar, test = null) {
-  Q.test = test; Q.elegidas = [];
+function empezarQuiz(preguntas, desordenar, test = null, mates = null) {
+  Q.mates = mates; Q.test = test; Q.elegidas = [];
   Q.preguntas = preguntas.slice();
   if (desordenar) Q.preguntas.sort(() => Math.random() - 0.5);
   Q.i = 0; Q.puntos = 0; Q.detalle = [];
@@ -943,7 +949,8 @@ $('btnExamenOnline').onclick = () => {
   };
 };
 $('btnSalirQuiz').onclick = async () => {
-  speechSynthesis.cancel(); mostrar('principal');
+  speechSynthesis.cancel(); if (Q.mates) { abrirMates(); return; }
+  mostrar('principal');
   if (Q.test) await refrescarMaterial(Q.test.id);
 };
 
@@ -1037,6 +1044,11 @@ function responder(p, resp, boton, ganchos = {}) {
 function terminarPregunta() {
   document.querySelectorAll('.opcion, .juego-zona button').forEach((b) => { b.disabled = true; });
   if ($('qComprobar')) { $('qComprobar').disabled = true; $('qResp').disabled = true; }
+  const p = Q.preguntas[Q.i];
+  if (p.mates) {
+    $('qFeedback').insertAdjacentHTML('beforeend', '<button class="btn sec" id="qPasos" style="margin-top:12px">👣 Verlo paso a paso</button>');
+    $('qPasos').onclick = () => verPasos(explicacionDe(p));
+  }
   $('qPista').hidden = true;
   $('qSiguiente').hidden = false;
   $('qSiguiente').textContent = Q.i + 1 < Q.preguntas.length ? 'Siguiente ➜' : 'Ver mi nota 🏁';
@@ -1203,21 +1215,23 @@ async function final() {
   const premios = (S.perfil.premios || []).filter((x) => nota >= x.minimo).sort((a, b) => b.minimo - a.minimo);
   const premio = premios[0];
   const sig = (S.perfil.premios || []).filter((x) => nota < x.minimo).sort((a, b) => a.minimo - b.minimo)[0];
-  await api.materiales.resultado(Q.test ? Q.test.id : S.material.id, { nota, aciertos, total });
+  if (Q.mates) await api.mates.anotar({ perfilId: S.perfil.id, ...Q.mates, bien: Q.detalle.filter((d) => d.ok && d.intento === 1).length, total });
+  else await api.materiales.resultado(Q.test ? Q.test.id : S.material.id, { nota, aciertos, total });
   $('quizCaja').innerHTML = `<div class="final">
     <div class="grande-emoji">${nota >= 9 ? '🏆' : nota >= 7 ? '🌟' : nota >= 5 ? '👍' : '💪'}</div>
     <div class="nota-final">${nota.toString().replace('.', ',')}</div>
-    <p><b>${aciertos} de ${total}</b> bien. ${nota >= 9 ? '¡Espectacular!' : nota >= 7 ? '¡Muy buen trabajo!' : nota >= 5 ? '¡Aprobado! Sigue así.' : 'No pasa nada: repasa el resumen y vuelve a intentarlo.'}</p>
+    <p><b>${aciertos} de ${total}</b> bien. ${nota >= 9 ? '¡Espectacular!' : nota >= 7 ? '¡Muy buen trabajo!' : nota >= 5 ? '¡Aprobado! Sigue así.' : `No pasa nada: ${Q.mates ? 'mira cómo se hace paso a paso' : 'repasa el resumen'} y vuelve a intentarlo.`}</p>
     ${premio ? `<div class="premio">🎁 ¡Has conseguido un premio!<br><b>${esc(premio.premio)}</b><br><small>Enséñaselo a tus padres.</small></div>`
     : sig ? `<div class="premio">🎯 Con un <b>${sig.minimo}</b> conseguirías: <b>${esc(sig.premio)}</b>. ¡Inténtalo otra vez!</div>` : ''}
     ${Q.test ? revisionTest() : ''}
-    <div class="botones" style="justify-content:center"><button class="btn sec" id="qRepetir">${Q.test ? '✅ Otro test' : '🔁 Repetir'}</button><button class="btn" id="qVolver">Volver</button></div></div>`;
+    <div class="botones" style="justify-content:center"><button class="btn sec" id="qRepetir">${Q.test ? '✅ Otro test' : Q.mates ? '🔁 Otros ejercicios' : '🔁 Repetir'}</button><button class="btn" id="qVolver">Volver</button></div></div>`;
   $('qRepetir').onclick = async () => {
+    if (Q.mates) { practicarMates(Q.mates.tema, Q.mates.nivel, Q.mates.cuantos); return; }
     if (!Q.test) { empezarQuiz(Q.preguntas, true); return; }
     const id = Q.test.id; await refrescarMaterial(id); mostrar('principal');
     abrirTest(S.materiales.find((x) => x.id === id));
   };
-  $('qVolver').onclick = async () => { if (Q.test) await refrescarMaterial(Q.test.id); else await cargarMateriales(); mostrar('principal'); };
+  $('qVolver').onclick = async () => { if (Q.mates) { abrirMates(); return; } if (Q.test) await refrescarMaterial(Q.test.id); else await cargarMateriales(); mostrar('principal'); };
 }
 
 speechSynthesis.getVoices();
@@ -1298,7 +1312,7 @@ async function abrirPro(pedido, alTerminar) {
   $('cargandoTexto').textContent = 'Preparando las instrucciones para Claude…'; $('cargando').hidden = false;
   try { p = await api.pro.preparar(pedido); } catch (e) { $('genError').textContent = msgError(e); return; } finally { $('cargando').hidden = true; }
   const n = p.archivos.length;
-  const auto = ['test', 'examen', 'ejercicios', 'video'].includes(pedido.tipo);
+  const auto = ['test', 'examen', 'ejercicios', 'video', 'mates'].includes(pedido.tipo);
   const c = modal(`<h2>🤝 Con tu Claude Pro</h2>
     <ol class="pasos-pro">
       <li><b>✅ Ya he copiado las instrucciones</b> (${p.letras.toLocaleString('es-ES')} letras). <button class="btn sec peq" id="pCopiar">📋 Copiar otra vez</button></li>

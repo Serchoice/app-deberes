@@ -594,3 +594,46 @@ test('test online: el progreso se guarda, y las soluciones impresas llevan la le
   const sin = R12.documentoImpresion(m, {});
   assert.doesNotMatch(sin, /Soluciones|Produce cambios/); assert.match(sin, /Nota: ______/);
 });
+
+const Mates = require('../renderer/mates');
+test('matemáticas: cuentas exactas y pasos que cuadran', () => {
+  const r = (x, o) => Mates.explicar(x, o).resultado;
+  assert.equal(r('845:7'), 'cociente 120 y resto 5'); assert.equal(r('845 : 7', { decimales: true }), '120,714… (aproximado)');
+  assert.equal(r('8,4 : 0,24'), '35'); assert.equal(r('347 x 26'), '9022'); assert.equal(r('0.1 + 0.2'), '0,3'); assert.equal(r('1.234 + 5'), '1239');
+  assert.equal(r('1000 - 387'), '613'); assert.equal(r('5 - 12'), '-7'); assert.equal(r('12,5 × 0,4'), '5');
+  assert.equal(r('3/4 + 5/6'), '19/12'); assert.equal(r('3/4 : 2'), '3/8'); assert.equal(r('simplifica 6/8'), '3/4'); assert.equal(r('3/4 de 60'), '45');
+  assert.equal(r('(3+5)·2-4'), '12'); assert.equal(r('2 + 3 × 4'), '14'); assert.equal(r('8 : 4 : 2 + 1'), '2'); assert.equal(r('((2+3)×2)^2'), '100');
+  assert.equal(r('2(x-3)=x+5'), 'x = 11'); assert.equal(r('2x = 2x + 1'), 'no tiene solución'); assert.equal(r('mcm 12, 18'), '36'); assert.equal(r('mcd de 12 y 18'), '6'); assert.equal(r('25% de 80'), '20');
+  assert.throws(() => Mates.explicar('7:0'), /entre 0/); assert.equal(Mates.explicar('hola'), null); assert.equal(Mates.explicar('3 + × 2'), null);
+  assert.deepEqual(Mates.explicar('845:7').pasos.filter((p) => p.r).pop().r, ['845 │ 7', '14  ├─────', ' 05 │ 120', '  5']);
+  // Al azar: el resultado coincide con el del ordenador, y la última pregunta de la suma, la resta y la multiplicación también.
+  for (let i = 0; i < 1500; i++) {
+    const a = Math.floor(Math.random() * 10 ** (1 + i % 6)); const b = 1 + Math.floor(Math.random() * 10 ** (1 + i % 4));
+    assert.equal(r(`${a}+${b}`), String(a + b)); assert.equal(r(`${a}-${b}`), String(a - b)); assert.equal(r(`${a}×${b}`), String(a * b));
+    const q = Math.floor(a / b); assert.equal(r(`${a}:${b}`), a % b ? `cociente ${q} y resto ${a % b}` : String(q));
+    const fin = (x) => Mates.explicar(x).pasos.filter((p) => p.r).pop().r.pop().replace(/\s/g, '');
+    assert.equal(Number(fin(`${a}+${b}`)), a + b); assert.equal(Number(fin(`${a}×${b}`)), a * b); if (a >= b) assert.equal(Number(fin(`${a}-${b}`)), a - b);
+  }
+});
+
+test('matemáticas: ejercicios, problemas y corrección', () => {
+  for (const t of Mates.TEMAS) for (const n of [1, 2, 3]) for (const p of Mates.tanda(t.id, n, 20)) {
+    assert.ok(Mates.numero(p.respuesta_correcta), `${t.id} ${n}: ${p.respuesta_correcta}`); assert.ok(p.pista && p.explicacion);
+    const x = p.mates.problema ? Mates.explicarProblema(p.mates.problema) : Mates.explicar(p.mates.expr);
+    assert.ok(x.pasos.length >= 2); assert.doesNotMatch(x.pasos.map((s) => s.t).join(' ') + p.enunciado, /undefined|NaN|null/);
+    x.pasos.filter((s) => s.q).forEach((s) => assert.ok(s.q.ops ? s.q.ops.includes(s.q.ok) : Mates.numero(s.q.ok), s.q.p));
+  }
+  assert.ok(Mates.igual('3,50', '3,5')); assert.ok(!Mates.igual('35', '3,5')); assert.ok(Mates.igual('6/8', '3/4')); assert.ok(Mates.igual('1.234', '1234')); assert.ok(Mates.igual('12 €', '12'));
+});
+
+test('matemáticas: progreso guardado, y problema propio con Claude Pro', () => {
+  const st = new Store(fs.mkdtempSync(path.join(os.tmpdir(), 'mates'))); const pf = st.upsertPerfil({ nombre: 'A', edad: 9 });
+  st.anotarMates(pf.id, 'suma', 1, 8, 10); st.anotarMates(pf.id, 'suma', 1, 10, 10); st.anotarMates(pf.id, '__proto__', 1, 1, 1);
+  assert.deepEqual(st.progresoMates(pf.id), { suma: { 1: { bien: 18, total: 20 } } });
+  st.deletePerfil(pf.id); assert.deepEqual(st.progresoMates(pf.id), {});
+  const t = Pro.construirPrompt({ tipo: 'mates', perfil: { nombre: 'A', edad: 9, curso: '4º' }, textos: ['Tengo 96 huevos'] });
+  assert.match(t, /PENSAR los problemas/); assert.match(t, /Tengo 96 huevos/);
+  const d = Pro.parsearRespuesta('mates', '```json\n' + JSON.stringify({ titulo: 'Cajas', contenido_markdown: '## 1. Entender\n\nHay 96', preguntas: [{ enunciado: '¿?', respuesta_correcta: 8 }] }) + '\n```');
+  assert.equal(d.preguntas[0].respuesta_correcta, '8'); assert.match(d.contenido_markdown, /96/);
+  assert.throws(() => Pro.parsearRespuesta('mates', '{"preguntas":[]}'), /explicación/);
+});
