@@ -275,12 +275,14 @@ app.whenReady().then(async () => {
     await js(`api.abrirAulaVirtual()`); await wait(3000);
     const nav = BrowserWindow.getAllWindows().find((w) => w !== win && w.isVisible());
     console.log('NAVEGADOR:', nav ? nav.getTitle() : 'NO');
-    if (nav) fs.writeFileSync(path.join(out, '7-aula.png'), (await nav.webContents.capturePage()).toPNG());
+    if (nav) await nav.webContents.capturePage().then((i) => fs.writeFileSync(path.join(out, '7-aula.png'), i.toPNG())).catch((e) => console.log('sin captura 7-aula', e.message));
     // v0.9: visor de libros: solo la página del libro y varias páginas seguidas
     if (nav) {
       const { webContents } = require('electron');
       const vista = webContents.getAllWebContents().find((w) => w !== nav.webContents && w !== win.webContents && !/index\.html|navegador\.html/.test(w.getURL()));
-      await vista.loadFile(path.join(__dirname, 'visor-libro.html')); await wait(800);
+      // La página real puede estar aún redirigiendo y cortar la carga del visor simulado: se reintenta.
+      const visor = path.join(__dirname, 'visor-libro.html');
+      for (let i = 0; i < 5; i++) { vista.stop(); await vista.loadFile(visor).catch((e) => console.log('visor, otro intento:', e.message.slice(0, 60))); await wait(800); if (/visor-libro/.test(vista.getURL())) break; }
       const antes = await js(`S.fuentes.length`);
       const r1 = await nav.webContents.executeJavaScript(`window.nav.importar('libro')`); await wait(600);
       const f1 = (await js(`S.fuentes.slice(${antes})`))[0] || {};
