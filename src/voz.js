@@ -80,7 +80,10 @@ function sintetizarPiper(frases, dirSalida, { dirRecursos, hablante = 1, lentitu
   if (!P.existe) return Promise.reject(new Error('No encuentro la voz incluida en la app.'));
   const archivos = frases.map((_, i) => path.join(dirSalida, `voz-${String(i).padStart(3, '0')}.wav`));
   return new Promise((resolve, reject) => {
-    const pr = spawn(P.exe, ['-m', P.modelo, '--json-input', '--length_scale', String(lentitud), '--sentence_silence', '0.25', '-q'], { cwd: path.dirname(P.exe), windowsHide: true });
+    // Rutas relativas a la carpeta de Piper: con la ruta completa falla si alguna carpeta lleva
+    // tildes o eñes (por ejemplo, C:\Users\José).
+    const cwd = path.dirname(P.exe);
+    const pr = spawn(P.exe, ['-m', path.relative(cwd, P.modelo), '--espeak_data', 'espeak-ng-data', '--json-input', '--length_scale', String(lentitud), '--sentence_silence', '0.25', '-q'], { cwd, windowsHide: true });
     let err = ''; let hechas = 0;
     pr.stderr.on('data', (d) => { err += d; if (err.length > 20000) err = err.slice(-10000); });
     pr.stdout.on('data', (d) => { hechas += String(d).split('\n').filter((l) => l.trim()).length; if (onFrase) onFrase(Math.min(hechas, frases.length), frases.length); });

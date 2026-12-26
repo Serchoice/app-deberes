@@ -855,8 +855,8 @@ async function generarVideo({ perfil, reales, heredadas, opciones, extra, textos
     else if (opciones.motor === 'local') {
       avisar({ texto: 'Leyendo tus apuntes…' });
       const textos = [...await textosDe(reales, opciones.materia), ...textosMat];
-      const datos = limpiar(generarLocal({ textos, tipo: 'resumen', perfil, opciones }));
-      const ej = generarLocal({ textos, tipo: 'ejercicios', perfil, opciones: { ...opciones, numPreguntas: 4, tiposPregunta: 'test', semilla: Date.now() & 0xffff } });
+      const datos = limpiar(generarLocal({ textos, tipo: 'resumen', perfil, opciones: { ...opciones, detalle: opciones.duracion !== 'corto' } }));
+      const ej = generarLocal({ textos, tipo: 'ejercicios', perfil, opciones: { ...opciones, numPreguntas: 12, tiposPregunta: 'test', semilla: Date.now() & 0xffff } });
       guion = VG.guionSinIA(datos, ej.preguntas || [], opciones);
     } else {
       avisar({ texto: 'Escribiendo el guion del vídeo…' });
@@ -883,7 +883,7 @@ async function generarVideo({ perfil, reales, heredadas, opciones, extra, textos
     const datos = {
       titulo: guion.titulo, materia: guion.materia || opciones.materia || '', nivel: perfil.curso || '',
       contenido_markdown: VG.guionAMarkdown(guion), lo_mas_importante: guion.lo_mas_importante, vocabulario: [], preguntas: [], consejo_final: '',
-      guion, video: { ruta: salida, segundos: v.segundos, bytes: v.bytes, voz: v.motorVoz },
+      guion, video: { ruta: salida, segundos: v.segundos, bytes: v.bytes, voz: v.motorVoz, capitulos: v.capitulos },
     };
     return store.addMaterial({
       perfilId: perfil.id, tipo: 'video', datos, coste, ...(tokens ? { tokens, medicion, modelo: medicion.modelo } : { motor: guionDado ? 'pro' : 'local' }),
@@ -1023,14 +1023,14 @@ ipcMain.handle('pro:copiar', (_e, id) => { const p = pedidosPro.get(id); if (!p)
 ipcMain.handle('pro:carpeta', (_e, id) => { const p = pedidosPro.get(id); if (p) shell.openPath(p.carpeta); return true; });
 ipcMain.handle('pro:portapapeles', () => { exigeEntrada(); return clipboard.readText(); });
 // ¿Lo que hay copiado es ya la respuesta de Claude a este pedido? Se mira al volver a EstudIA,
-// para no tener que pulsar «Pegar». Solo con preguntas: su formato no se confunde con otro texto.
+// para no tener que pulsar «Pegar». Solo con preguntas y guiones: su formato no se confunde con otro texto.
 ipcMain.handle('pro:hayRespuesta', (_e, id) => {
   exigeEntrada();
   const p = pedidosPro.get(id);
-  if (!p || !['test', 'examen', 'ejercicios'].includes(p.tipo)) return false;
+  if (!p || !['test', 'examen', 'ejercicios', 'video'].includes(p.tipo)) return false;
   const texto = clipboard.readText();
-  if (!texto || texto.includes('=== CÓMO TIENES QUE TRABAJAR ===') || !/"preguntas"\s*:/.test(texto)) return false;
-  try { return !!Pro.parsearRespuesta(p.tipo, texto).preguntas.length; } catch (_) { return false; }
+  if (!texto || texto.includes('=== CÓMO TIENES QUE TRABAJAR ===') || !(p.tipo === 'video' ? /"escenas"\s*:/ : /"preguntas"\s*:/).test(texto)) return false;
+  try { const r = Pro.parsearRespuesta(p.tipo, texto); return !!(r.escenas || r.preguntas).length; } catch (_) { return false; }
 });
 ipcMain.handle('pro:abrirClaude', async (_e, donde) => {
   if (donde === 'app') {

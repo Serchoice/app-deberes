@@ -17,7 +17,7 @@ function frasesDe(guion) {
   guion.escenas.forEach((e, i) => {
     if (e.locucion) out.push({ escena: i, clave: 'intro', texto: e.locucion });
     (e.elementos || []).forEach((el, j) => { if (el.locucion) out.push({ escena: i, clave: `el${j}`, texto: el.locucion }); });
-    if (e.tipo === 'pregunta' && e.locucion_respuesta) out.push({ escena: i, clave: 'resp', texto: e.locucion_respuesta });
+    if ((e.tipo === 'pregunta' || e.tipo === 'ejemplo') && e.locucion_respuesta) out.push({ escena: i, clave: 'resp', texto: e.locucion_respuesta });
   });
   return out;
 }
@@ -48,6 +48,7 @@ function lineaDeTiempo(guion, frases, segundos) {
         const d = decir(i, `el${j}`);
         t += d ? d + PAUSA : 1.4;
       });
+      if (e.tipo === 'ejemplo' && e.respuesta) { respuesta = t; t += (decir(i, 'resp') || 2) + 0.8; }
     }
     const minimo = e.tipo === 'portada' || e.tipo === 'final' ? 3.5 : 2.5;
     if (t - inicio < minimo) t = inicio + minimo;
@@ -112,7 +113,13 @@ async function crearVideo({ BrowserWindow, guion, salida, voz = {}, marca = 'Est
     const p = spawn(rutaFfmpeg(), ['-y', '-loglevel', 'error', '-ss', '2', '-i', salida, '-frames:v', '1', '-q:v', '4', `${salida}.jpg`], { windowsHide: true });
     p.on('close', res); p.on('error', res);
   });
-  return { segundos: Math.round(linea.total * 10) / 10, bytes: fs.statSync(salida).size, motorVoz: v.motor, aviso: v.aviso, caracteres: v.caracteres };
+  // Índice del vídeo, para saltar a un apartado al repasar.
+  const capitulos = [];
+  guion.escenas.forEach((e, i) => {
+    const titulo = e.tipo === 'pregunta' ? `🧠 ${e.pregunta}` : `${e.emoji ? `${e.emoji} ` : ''}${e.titulo}`;
+    if (!capitulos.length || capitulos[capitulos.length - 1].titulo !== titulo) capitulos.push({ t: Math.round(linea.escenas[i].inicio * 10) / 10, titulo });
+  });
+  return { capitulos, segundos: Math.round(linea.total * 10) / 10, bytes: fs.statSync(salida).size, motorVoz: v.motor, aviso: v.aviso, caracteres: v.caracteres };
 }
 
 module.exports = { crearVideo, frasesDe, lineaDeTiempo, rutaFfmpeg, ANCHO, ALTO, FPS };

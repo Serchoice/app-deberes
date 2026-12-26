@@ -114,7 +114,7 @@
           </div>
           <div id="opcionesVideo" hidden>
             <label>Duración del vídeo<select id="durVideo">
-              <option value="corto">Corto (unos 2 minutos)</option><option value="medio" selected>Medio (unos 4 minutos)</option><option value="largo">Largo (unos 7 minutos)</option></select></label>
+              <option value="corto">Corto: lo imprescindible (unos 3 minutos)</option><option value="medio" selected>Medio: el tema explicado (unos 6 minutos)</option><option value="largo">Largo: a fondo, con más ejemplos (unos 10 minutos)</option></select></label>
             <p class="nota" id="notaVozVideo"></p>
           </div>
           <button class="btn grande" id="btnGenerar" data-tipo="resumen">📘 Hacer el resumen</button>
@@ -149,6 +149,7 @@
             <button class="btn sec rojo" id="btnBorrarMat" title="Borrar este material">🗑</button>
           </div>
           <div id="videoCaja" class="video-caja" hidden><video id="videoPlayer" controls preload="metadata"></video></div>
+          <details id="videoIndice" class="video-indice" hidden><summary>📑 Índice del vídeo: salta a lo que quieras repasar</summary><ol></ol></details>
           <article id="contenido" class="papel"></article>
         </div>
       </div>

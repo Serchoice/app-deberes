@@ -1,6 +1,7 @@
 // Guion de ejemplo (todas las clases de escena) para las pruebas de los vídeos.
 module.exports = {
   titulo: '¿Cómo se alimentan las plantas?', materia: 'Ciencias de la Naturaleza',
+  conceptos: ['Seres autótrofos', 'Fotosíntesis', 'Savia bruta y elaborada'],
   lo_mas_importante: ['Las plantas fabrican su alimento con la fotosíntesis.'],
   escenas: [
     { tipo: 'portada', titulo: '¿Cómo se alimentan las plantas?', emoji: '🌱', locucion: '¡Hola! Hoy vamos a aprender cómo se alimentan las plantas.', encabezados: [], elementos: [], pregunta: '', opciones: [], respuesta: '', locucion_respuesta: '' },
@@ -21,6 +22,15 @@ module.exports = {
         { texto: 'Sube desde la raíz', emoji: '⬆️', lado: 'izquierda', locucion: 'Sube desde la raíz.' },
         { texto: 'Es el alimento de la planta', emoji: '🍯', lado: 'derecha', locucion: 'La savia elaborada es el alimento.' },
         { texto: 'Se reparte por toda la planta', emoji: '🔀', lado: 'derecha', locucion: 'Y se reparte por toda la planta.' }] },
+    { tipo: 'ejemplo', titulo: 'Una planta a oscuras', emoji: '🔎', locucion: 'Un caso resuelto. Metemos una planta en un armario oscuro, con agua. ¿Qué le pasará?', encabezados: [], pregunta: 'Guardamos una planta regada en un armario oscuro durante un mes. ¿Qué le pasa y por qué?', opciones: [], respuesta: 'Se debilita: sin luz no hay fotosíntesis', locucion_respuesta: 'Se debilita, porque sin luz no puede hacer la fotosíntesis.',
+      elementos: [
+        { texto: '¿Qué necesita? Agua, sales, CO₂ y luz', emoji: '📋', lado: '', locucion: 'Primero recordamos qué necesita: agua, sales, dióxido de carbono y luz.' },
+        { texto: '¿Qué falta en el armario? La luz', emoji: '🌑', lado: '', locucion: 'En el armario tiene agua y aire, pero le falta la luz.' },
+        { texto: 'Sin luz no fabrica savia elaborada', emoji: '🥀', lado: '', locucion: 'Sin luz no fabrica su alimento.' }] },
+    { tipo: 'error', titulo: 'No te confundas', emoji: '⚠️', locucion: '', encabezados: [], pregunta: '', opciones: [], respuesta: '', locucion_respuesta: '',
+      elementos: [
+        { texto: 'Las plantas comen tierra', emoji: '❌', lado: 'izquierda', locucion: 'Mucha gente cree que las plantas comen tierra.' },
+        { texto: 'Fabrican su alimento; de la tierra toman agua y sales', emoji: '✅', lado: 'derecha', locucion: 'De la tierra solo toman agua y sales minerales.' }] },
     { tipo: 'vocabulario', titulo: 'Palabras importantes', emoji: '📖', locucion: '', encabezados: [], pregunta: '', opciones: [], respuesta: '', locucion_respuesta: '',
       elementos: [
         { texto: 'Estomas: agujeritos de las hojas', emoji: '', lado: '', locucion: 'Estomas: los agujeritos de las hojas.' },

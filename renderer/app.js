@@ -624,7 +624,7 @@ const PESTANAS = {
   ejercicios: { boton: '🎯 Empezar los ejercicios', nota: 'Ejercicios para hacer en el ordenador, con corrección al momento. También se guardan para imprimir.', infantil: false, preg: true, online: true },
   examen: { boton: '📝 Hacer el examen', nota: 'Un examen para imprimir (con o sin soluciones) o para hacer en el ordenador.', infantil: false, preg: true },
   test: { boton: '✅ Preparar el test', nota: 'Se saca un banco de preguntas de tus apuntes una sola vez. Después puedes entrenar con él las veces que quieras, sin gastar nada más: practicar, hacer un examen o repasar tus fallos. También se puede imprimir.', infantil: false, preg: false, test: true },
-  video: { boton: '🎬 Hacer el vídeo', nota: 'Un vídeo con animaciones y una voz que explica el tema, con una pregunta de repaso. Se guarda en MP4 para verlo en el ordenador, la tablet o el móvil.', infantil: true, preg: false, video: true },
+  video: { boton: '🎬 Hacer el vídeo', nota: 'Un vídeo que explica el tema: qué es cada cosa, por qué, ejemplos, errores típicos y preguntas para comprobar que lo sabes. Se guarda en MP4 para verlo en el ordenador, la tablet o el móvil.', infantil: true, preg: false, video: true },
 };
 function elegirPestana(t) {
   if (!PESTANAS[t]) t = 'resumen';
@@ -1234,7 +1234,7 @@ api.onVideoProgreso((p) => { if (p && p.texto && !$('cargando').hidden) $('carga
 
 async function pintarVideo(m, muestra) {
   const esVideo = !!m && m.tipo === 'video';
-  $('videoCaja').hidden = !esVideo; $('btnMP4').hidden = !esVideo || muestra;
+  $('videoCaja').hidden = !esVideo; $('btnMP4').hidden = !esVideo || muestra; $('videoIndice').hidden = true;
   const pl = $('videoPlayer');
   if (!esVideo) { pl.pause(); pl.removeAttribute('src'); pl.removeAttribute('poster'); pl.load(); return; }
   const v = await api.materiales.video(m.id).catch(() => null);
@@ -1242,6 +1242,11 @@ async function pintarVideo(m, muestra) {
   if (!v) { $('videoCaja').hidden = true; $('btnMP4').hidden = true; return; }
   if (v.portada) pl.poster = v.portada; else pl.removeAttribute('poster');
   pl.src = v.url;
+  const caps = (m.datos.video && m.datos.video.capitulos) || []; // los vídeos de antes no lo tienen
+  $('videoIndice').hidden = !caps.length;
+  const ol = $('videoIndice').querySelector('ol');
+  ol.innerHTML = caps.map((c) => `<li><button data-t="${Number(c.t)}"><b>${duracionTxt(c.t)}</b> ${esc(c.titulo)}</button></li>`).join('');
+  ol.querySelectorAll('button').forEach((b) => { b.onclick = () => { pl.currentTime = Number(b.dataset.t) + 0.3; pl.play().catch(() => {}); }; });
 }
 
 async function abrirVoz() {
@@ -1250,7 +1255,7 @@ async function abrirVoz() {
     <label class="voz-opcion"><input type="radio" name="vMotor" value="piper" ${v.motor !== 'google' ? 'checked' : ''}> <b>Voz incluida (gratis, sin Internet)</b> ${v.incluida ? '' : '<small class="error">— no se encuentra en esta instalación</small>'}<br>
       <small>Voz de mujer en español de España. Se entiende bien, aunque suena algo menos natural.</small></label>
     <label class="voz-opcion"><input type="radio" name="vMotor" value="google" ${v.motor === 'google' ? 'checked' : ''}> <b>Voz de Google (más natural)</b><br>
-      <small>Necesita Internet y una clave de Google Cloud con la API «Cloud Text-to-Speech» activada. Google regala 1 millón de letras al mes (un vídeo de 4 minutos usa unas 3.500). Después cuesta unos 30 $ por millón de letras (Chirp 3 HD) o 16 $ (Neural2).</small></label>
+      <small>Necesita Internet y una clave de Google Cloud con la API «Cloud Text-to-Speech» activada. Google regala 1 millón de letras al mes (un vídeo de 6 minutos usa unas 5.000). Después cuesta unos 30 $ por millón de letras (Chirp 3 HD) o 16 $ (Neural2).</small></label>
     <div id="vGoogle">
       <label>Voz<select id="vVoz">${v.voces.map((x) => `<option value="${esc(x.id)}" ${x.id === v.vozGoogle ? 'selected' : ''}>${esc(x.nombre)}</option>`).join('')}</select></label>
       <label>Clave de Google ${v.hayClave ? '<small>(guardada)</small>' : ''}<input type="password" id="vClave" placeholder="${v.hayClave ? 'Solo si quieres cambiarla' : 'AIza...'}"></label>
@@ -1293,7 +1298,7 @@ async function abrirPro(pedido, alTerminar) {
   $('cargandoTexto').textContent = 'Preparando las instrucciones para Claude…'; $('cargando').hidden = false;
   try { p = await api.pro.preparar(pedido); } catch (e) { $('genError').textContent = msgError(e); return; } finally { $('cargando').hidden = true; }
   const n = p.archivos.length;
-  const auto = ['test', 'examen', 'ejercicios'].includes(pedido.tipo);
+  const auto = ['test', 'examen', 'ejercicios', 'video'].includes(pedido.tipo);
   const c = modal(`<h2>🤝 Con tu Claude Pro</h2>
     <ol class="pasos-pro">
       <li><b>✅ Ya he copiado las instrucciones</b> (${p.letras.toLocaleString('es-ES')} letras). <button class="btn sec peq" id="pCopiar">📋 Copiar otra vez</button></li>

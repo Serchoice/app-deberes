@@ -272,9 +272,9 @@ function simplificar(f) {
 }
 
 // ---------------- Resumen y esquema ----------------
-function resumir(A, perfil, infantil) {
+function resumir(A, perfil, infantil, detalle = false) {
   const pequeño = infantil || (perfil.edad || 12) <= 10;
-  const maxPorSec = infantil ? 5 : pequeño ? 3 : 4;
+  const maxPorSec = detalle ? 8 : infantil ? 5 : pequeño ? 3 : 4;
   const secs = A.secs.length ? A.secs : [{ titulo: '', parrafos: [A.todas.join(' ')] }];
   // Si no hay títulos y el texto es largo, se divide en partes de igual tamaño.
   let grupos = secs.map((s, i) => ({ titulo: s.titulo, idx: [i] }));
@@ -284,7 +284,7 @@ function resumir(A, perfil, infantil) {
   }
   return grupos.map((g, gi) => {
     const cand = g.rango ? A.puntuadas.slice(g.rango[0], g.rango[1]) : A.puntuadas.filter((p) => g.idx.includes(p.si));
-    let n = cand.length <= 2 ? cand.length : Math.max(2, Math.min(maxPorSec, Math.ceil(cand.length * (infantil ? 0.7 : 0.5))));
+    let n = cand.length <= 2 ? cand.length : Math.max(2, Math.min(maxPorSec, Math.ceil(cand.length * (detalle ? 0.9 : infantil ? 0.7 : 0.5))));
     // Lo que el libro destaca entra siempre (con un tope para no copiar el tema entero).
     n = Math.max(n, Math.min(cand.filter((p) => p.destacada).length, maxPorSec + 2));
     const elegidas = cand.slice().sort((a, b) => b.score - a.score).slice(0, n).sort((a, b) => a.orden - b.orden);
@@ -590,7 +590,7 @@ function generarLocal({ textos, tipo, perfil = {}, opciones = {} }) {
     datos.introduccion = opciones.infantil
       ? '¡Vamos a aprender! Aquí tienes lo más importante del tema, contado de forma sencilla. Léelo despacio.'
       : 'Resumen hecho automáticamente con las frases más importantes de tus apuntes.';
-    datos.secciones = resumir(A, perfil, opciones.infantil);
+    datos.secciones = resumir(A, perfil, opciones.infantil, opciones.detalle);
     datos.vocabulario = A.defs.slice(0, 10).map(({ termino, definicion }) => ({ termino, definicion }));
     datos.preguntas = generarPreguntas(A, { numPreguntas: 3, dificultad: 'facil', tiposPregunta: 'test', semilla, edad: perfil.edad });
     datos.consejo_final = (perfil.edad || 12) <= 10 ? CONSEJOS.peque : CONSEJOS.mayor;

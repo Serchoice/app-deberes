@@ -39,7 +39,7 @@ const FORMATO_JSON = (ejemplo, extra = '') => [
 ].filter(Boolean).join('\n');
 
 const EJEMPLO_GUION = {
-  titulo: 'Título del tema', materia: 'Asignatura', lo_mas_importante: ['…'],
+  titulo: 'Título del tema', materia: 'Asignatura', conceptos: ['…'], lo_mas_importante: ['…'],
   escenas: [
     { tipo: 'portada', titulo: '…', emoji: '🌱', locucion: '…', encabezados: [], elementos: [], pregunta: '', opciones: [], respuesta: '', locucion_respuesta: '' },
     { tipo: 'lista', titulo: '…', emoji: '💧', locucion: '', encabezados: [], elementos: [{ texto: '…', emoji: '☀️', lado: '', locucion: '…' }], pregunta: '', opciones: [], respuesta: '', locucion_respuesta: '' },
@@ -52,7 +52,7 @@ function construirPrompt({ tipo, perfil, opciones = {}, archivos = [], textos = 
   if (tipo === 'video') {
     instrucciones = VG.systemPromptGuion(perfil, opciones);
     pedido = VG.peticionGuion(opciones);
-    formato = FORMATO_JSON(EJEMPLO_GUION);
+    formato = FORMATO_JSON(EJEMPLO_GUION, 'Escribe el guion ENTERO en una sola respuesta, con todas las escenas, sin parar a medias ni resumir.');
   } else if (tipo === 'test') {
     instrucciones = AI.systemPromptTest(perfil);
     pedido = AI.peticionTest(opciones);

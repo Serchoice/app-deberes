@@ -391,7 +391,7 @@ async function generarGuion({ apiKey, perfil, bloques, opciones = {} }) {
   const effort = ESFUERZOS.includes(opciones.esfuerzo) ? opciones.esfuerzo : ESFUERZO_DEF;
   const r = await pedirJSON(client, {
     model: MODELO,
-    max_tokens: 32000,
+    max_tokens: MAX_TOKENS,
     system: G.systemPromptGuion(perfil, opciones),
     output_config: { effort, format: { type: 'json_schema', schema: G.ESQUEMA_GUION } },
     messages: [{ role: 'user', content: [...bloques, { type: 'text', text: G.peticionGuion(opciones) }] }],

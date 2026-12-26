@@ -11,7 +11,7 @@ const PALETAS = [
   { bg: '#FFF4D6', acc: '#2E8B57' }, { bg: '#E3F0FF', acc: '#2166AC' }, { bg: '#FFECEC', acc: '#C84646' },
   { bg: '#E8F7EC', acc: '#1E8A5A' }, { bg: '#FDEBFF', acc: '#A0339A' }, { bg: '#E6FAFA', acc: '#0F7F86' },
 ];
-const FIJAS = { recuerda: { bg: '#FFF6DC', acc: '#D68C00' }, pregunta: { bg: '#F0E8FF', acc: '#6E3CB4' }, vocabulario: { bg: '#EAF2FF', acc: '#2457C5' } };
+const FIJAS = { recuerda: { bg: '#FFF6DC', acc: '#D68C00' }, pregunta: { bg: '#F0E8FF', acc: '#6E3CB4' }, ejemplo: { bg: '#E9F6F1', acc: '#137A63' }, error: { bg: '#F7F1EA', acc: '#C84646' }, vocabulario: { bg: '#EAF2FF', acc: '#2457C5' } };
 
 const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
 const ease = (x) => 1 - (1 - clamp(x)) ** 3;
@@ -164,7 +164,7 @@ function comparar(e, es, t, lt) {
   const cols = [{ x: 60, lado: 'izquierda' }, { x: W / 2 + 30, lado: 'derecha' }]; const ancho = W / 2 - 90;
   cols.forEach((c, ci) => {
     const a = ease((lt - 0.3 - ci * 0.3) / 0.6);
-    ctx.save(); ctx.globalAlpha = a; ctx.fillStyle = ci ? mezcla(e._pal.acc, '#000000', 0.15) : e._pal.acc; rr(c.x, 150, ancho, 70, 20); ctx.fill(); ctx.restore();
+    ctx.save(); ctx.globalAlpha = a; ctx.fillStyle = ci ? (e.tipo === 'error' ? '#1E8A5A' : mezcla(e._pal.acc, '#000000', 0.15)) : e._pal.acc; rr(c.x, 150, ancho, 70, 20); ctx.fill(); ctx.restore();
     const tc = ajustar(e.encabezados[ci] || '', ancho - 40, 1, 36, 22);
     texto(tc.l, c.x + ancho / 2, 186, tc.s, '#fff', { alinear: 'center', alpha: a });
     const items = e.elementos.map((el, j) => ({ el, j })).filter(({ el }) => (ci ? el.lado === 'derecha' : el.lado !== 'derecha'));
@@ -177,8 +177,36 @@ function comparar(e, es, t, lt) {
       texto(tx.l, c.x + (el.emoji ? 84 : 24), y, tx.s, '#262b36', { alpha: b });
     });
   });
+  if (e.tipo === 'error') return;
   const v = rebote((lt - 0.8) / 0.5);
   circuloIcono(W / 2, 185, 34, '#F5B700', '', v); texto(['VS'], W / 2, 186, 26 * Math.max(0.01, v), '#fff', { alinear: 'center' });
+}
+
+// Ejercicio resuelto: enunciado arriba, los pasos uno a uno y el resultado al final.
+function ejemplo(e, es, t, lt) {
+  barraTitulo(e, lt);
+  const a = ease((lt - 0.2) / 0.6);
+  ctx.save(); ctx.globalAlpha = a; ctx.fillStyle = '#fff'; ctx.strokeStyle = e._pal.acc; ctx.lineWidth = 4; rr(60, 140, W - 120, 118, 22); ctx.fill(); ctx.stroke(); ctx.restore();
+  const q = ajustar(e.pregunta, W - 180, 3, 32, 22);
+  texto(q.l, W / 2, 200, q.s, '#262b36', { alinear: 'center', alpha: a });
+  const n = e.elementos.length; const hayRes = !!e.respuesta;
+  const alto = hayRes ? 290 : 380; const paso = Math.min(92, alto / Math.max(1, n)); const k = actual(es, t);
+  e.elementos.forEach((el, j) => {
+    const m = es.marcas[j]; if (t < m) return;
+    const b = ease((t - m) / 0.5); const y = 274 + paso * (j + 0.5);
+    if (j === k && !(hayRes && t >= es.respuesta)) { ctx.fillStyle = mezcla(e._pal.bg, '#ffffff', 0.85); rr(60, y - paso / 2 + 4, W - 120, paso - 8, 18); ctx.fill(); }
+    ctx.fillStyle = e._pal.acc; ctx.beginPath(); ctx.arc(104, y, 24 * rebote((t - m) / 0.5), 0, Math.PI * 2); ctx.fill();
+    texto([String(j + 1)], 104, y + 1, 26, '#fff', { alinear: 'center', alpha: b });
+    const tx = ajustar(el.texto, W - 330, 2, 32, 22);
+    texto(tx.l, 150, y, tx.s, '#262b36', { alpha: b });
+    if (el.emoji) emoji(el.emoji, W - 112, y, 46, { alpha: b });
+  });
+  if (hayRes && t >= es.respuesta) {
+    const b = ease((t - es.respuesta) / 0.4);
+    ctx.save(); ctx.globalAlpha = b; ctx.fillStyle = '#2E8B57'; rr(60, 574, W - 120, 84, 22); ctx.fill(); ctx.restore();
+    const r = ajustar(`✓ ${e.respuesta}`, W - 180, 2, 38, 22);
+    texto(r.l, W / 2, 617, r.s, '#fff', { alinear: 'center', alpha: b });
+  }
 }
 
 function vocabulario(e, es, t, lt) {
@@ -257,7 +285,7 @@ function final(e, es, t, lt) {
   texto([G.titulo || ''], W / 2, 560, 28, '#555', { alinear: 'center', peso: 600, alpha: ease((lt - 0.8) / 0.6) });
 }
 
-const PINTAR = { portada, lista, pasos, comparar, vocabulario, recuerda, pregunta, final };
+const PINTAR = { portada, lista, pasos, comparar, ejemplo, error: comparar, vocabulario, recuerda, pregunta, final };
 
 function dibujar(t) {
   let i = L.escenas.findIndex((es) => t < es.fin); if (i < 0) i = L.escenas.length - 1;

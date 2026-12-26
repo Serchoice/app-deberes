@@ -396,6 +396,32 @@ test('vídeo: guion sin IA a partir del resumen local, y hoja de estudio', () =>
   assert.deepEqual(VG.ESQUEMA_GUION.properties.escenas.items.required.sort(), Object.keys(g.escenas[1]).sort());
 });
 
+test('vídeo: ejemplos resueltos, errores típicos y contenido sin IA', () => {
+  const { generarLocal } = require('../src/local');
+  const g = VG.limpiarGuion(require('./guion-ejemplo'));
+  assert.deepEqual(g.conceptos.length, 3);
+  const ie = g.escenas.findIndex((e) => e.tipo === 'ejemplo'); const er = g.escenas.find((e) => e.tipo === 'error');
+  assert.deepEqual(er.encabezados, ['Error frecuente', 'Lo correcto']);
+  const frases = Video.frasesDe(g); const L = Video.lineaDeTiempo(g, frases, frases.map(() => 2));
+  assert.ok(L.escenas[ie].respuesta >= L.escenas[ie].marcas[2] + 2, 'el resultado sale después del último paso');
+  assert.match(VG.guionAMarkdown(g), /\*\*Resultado:\*\* Se debilita/);
+  assert.equal(VG.limpiarGuion({ titulo: 'x', escenas: [{ tipo: 'ejemplo', titulo: 'Sin enunciado', elementos: [{ texto: 'a' }] }] }).escenas[1].tipo, 'lista');
+  // La guía pide contenido y la misma guía va a Claude Pro.
+  const pro = Pro.construirPrompt({ tipo: 'video', perfil: { nombre: 'A', edad: 11, curso: '6º' }, opciones: { duracion: 'largo' }, textos: ['x'] });
+  assert.match(JSON.stringify(pro), /conceptos/); assert.match(JSON.stringify(pro), /1400 palabras/);
+  // Sin IA: frases enteras en la voz (nada de «…») y preguntas intercaladas.
+  const textos = [{ nombre: 'energia.txt', texto: fs.readFileSync(path.join(__dirname, 'texto-ejemplo.txt'), 'utf8') }];
+  const datos = generarLocal({ textos, tipo: 'resumen', perfil: { edad: 11 }, opciones: { detalle: true, semilla: 3 } });
+  const ej = generarLocal({ textos, tipo: 'ejercicios', perfil: { edad: 11 }, opciones: { numPreguntas: 12, tiposPregunta: 'test', semilla: 3 } });
+  const s = VG.guionSinIA(datos, ej.preguntas, { duracion: 'largo' });
+  const voz = s.escenas.flatMap((e) => e.elementos.map((x) => x.locucion));
+  assert.ok(voz.every((x) => !/…/.test(x)), 'la voz no lee frases cortadas');
+  assert.ok(voz.some((x) => /millones de años en formarse, como el petróleo, el carbón y el gas natural/.test(x)));
+  const tipos = s.escenas.map((e) => e.tipo);
+  assert.ok(tipos.filter((x) => x === 'pregunta').length >= 3);
+  assert.ok(tipos.indexOf('pregunta') < tipos.lastIndexOf('lista'), 'hay preguntas entre apartados');
+});
+
 test('vídeo: WAV, remuestreo y mezcla de la voz', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'voz'));
   const tono = Int16Array.from({ length: 22050 }, (_, i) => Math.round(Math.sin(i / 10) * 8000));

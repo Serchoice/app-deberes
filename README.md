@@ -29,9 +29,9 @@ Tercer botón del paso 2: **🤝 Mi Claude Pro**. Sirve para resúmenes, esquema
 La app **no maneja** la app de Claude: las condiciones de las cuentas Pro no permiten usarla con bots o scripts, así que es la persona quien pega y envía.
 
 ## Vídeos para estudiar
-Pestaña **🎬 Vídeo** del paso 2: se elige la duración (unos 2, 4 o 7 minutos) y la app hace el vídeo en uno o dos minutos. Se ve dentro de la app, se guarda en MP4 (**🎬 Guardar MP4**) y se puede descargar o enviar como los demás materiales (el MP4 y su guion en PDF o Word).
+Pestaña **🎬 Vídeo** del paso 2: se elige la duración (unos 3, 6 o 10 minutos) y la app hace el vídeo en unos minutos. El guion explica cada concepto (qué es, por qué y un ejemplo), con ejercicios resueltos, errores típicos y preguntas repartidas; debajo del vídeo hay un índice para saltar a cada apartado. Se ve dentro de la app, se guarda en MP4 (**🎬 Guardar MP4**) y se puede descargar o enviar como los demás materiales (el MP4 y su guion en PDF o Word).
 - **Voz incluida (gratis, sin Internet)**: [Piper](https://github.com/rhasspy/piper) (MIT) con la voz española *sharvard* (datos CC BY 3.0, Universidad de Edimburgo). Si fallase en algún equipo, se usa la voz de Windows.
-- **Voces de Google (opcional)**: ⚙ Ajustes → 🎬 Voz de los vídeos. Hace falta una clave de Google Cloud con la API *Cloud Text-to-Speech* activada. Google regala 1 millón de letras al mes; un vídeo de 4 minutos usa unas 3.500.
+- **Voces de Google (opcional)**: ⚙ Ajustes → 🎬 Voz de los vídeos. Hace falta una clave de Google Cloud con la API *Cloud Text-to-Speech* activada. Google regala 1 millón de letras al mes; un vídeo de 6 minutos usa unas 5.000.
 - El vídeo se monta con ffmpeg (incluido, paquete `ffmpeg-static`).
 
 ## Para desarrolladores
