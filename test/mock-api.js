@@ -22,6 +22,8 @@ module.exports = function arrancar(onBody) {
       let salida = datos;
       if (props.includes('"escenas"')) {
         salida = require('./guion-ejemplo');
+      } else if (props.includes('"apartado"')) {
+        salida = { titulo: 'Test simulado', materia: 'Ciencias', lo_mas_importante: ['Idea clave'], preguntas: Array.from({ length: n }, (_, i) => ({ enunciado: `¿Pregunta de test ${i + 1}?`, opciones: [`buena ${i + 1}`, 'mala A', 'mala B', 'mala C'], explicacion: `Explicación ${i + 1}`, pista: 'Piensa', apartado: 'Tema' })) };
       } else if (props.includes('"cambios"')) {
         salida = { cambios: [{ accion: 'insertar_despues', buscar: 'Los seres vivos nacen, crecen, se reproducen y mueren.', texto: '\n\n*Ejemplo:* una planta de judías nace de una semilla.' }], contenido_completo: '', lo_mas_importante: [], explicacion: 'He añadido un ejemplo.' };
       } else if (props.includes('contenido_markdown')) {

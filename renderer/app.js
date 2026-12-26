@@ -1,4 +1,4 @@
-/* global Render, Sonidos */
+/* global Render, Sonidos, Entrenar */
 // Interfaz principal de EstudIA · Sello Sergio Moral.
 const $ = (id) => document.getElementById(id);
 const esc = Render.esc;
@@ -494,7 +494,7 @@ function actualizarModo() {
   $('btnExamenOnline').disabled = muestra;
   // Modo muestra: no se puede sacar ningún documento de la app.
   if (muestra) $('btnMP4').hidden = true;
-  ['btnPDF', 'btnWord', 'btnBajar', 'btnEnviar'].forEach((id) => { $(id).hidden = muestra; });
+  ['btnImprimir', 'btnPDF', 'btnWord', 'btnBajar', 'btnEnviar'].forEach((id) => { $(id).hidden = muestra; });
   document.querySelectorAll('.solo-completo').forEach((el) => { el.hidden = muestra; });
 }
 
@@ -623,6 +623,7 @@ const PESTANAS = {
   esquema: { boton: '🧭 Hacer el esquema', nota: 'Las ideas principales del tema organizadas en un esquema.', infantil: true, preg: false },
   ejercicios: { boton: '🎯 Empezar los ejercicios', nota: 'Ejercicios para hacer en el ordenador, con corrección al momento. También se guardan para imprimir.', infantil: false, preg: true, online: true },
   examen: { boton: '📝 Hacer el examen', nota: 'Un examen para imprimir (con o sin soluciones) o para hacer en el ordenador.', infantil: false, preg: true },
+  test: { boton: '✅ Preparar el test', nota: 'Se saca un banco de preguntas de tus apuntes una sola vez. Después puedes entrenar con él las veces que quieras, sin gastar nada más: practicar, hacer un examen o repasar tus fallos. También se puede imprimir.', infantil: false, preg: false, test: true },
   video: { boton: '🎬 Hacer el vídeo', nota: 'Un vídeo con animaciones y una voz que explica el tema, con una pregunta de repaso. Se guarda en MP4 para verlo en el ordenador, la tablet o el móvil.', infantil: true, preg: false, video: true },
 };
 function elegirPestana(t) {
@@ -633,6 +634,7 @@ function elegirPestana(t) {
   $('pestanaNota').textContent = P.nota;
   $('filaInfantil').hidden = !P.infantil;
   $('opcionesPreg').hidden = !P.preg;
+  $('opcionesTest').hidden = !P.test;
   $('opcionesVideo').hidden = !P.video;
   if (P.video) pintarNotaVoz();
   $('filaDesordenar').hidden = !P.online;
@@ -655,7 +657,7 @@ document.querySelectorAll('#pestanas .pestana').forEach((b) => { b.onclick = () 
     const usadas = S.fuentes.filter((f) => !f.apagada);
     if (!usadas.length) { $('genError').textContent = S.fuentes.length ? 'Marca ✔ al menos un apunte de la lista.' : 'Primero añade tus apuntes (paso 1) o abre un material de «Mis materiales».'; return; }
     const tipo = b.dataset.tipo;
-    $('cargandoTexto').textContent = { resumen: 'Preparando tu resumen…', esquema: 'Haciendo el esquema…', ejercicios: 'Inventando ejercicios…', examen: 'Preparando el examen…', video: 'Preparando el vídeo…' }[tipo]
+    $('cargandoTexto').textContent = { resumen: 'Preparando tu resumen…', esquema: 'Haciendo el esquema…', ejercicios: 'Inventando ejercicios…', examen: 'Preparando el examen…', test: 'Preparando las preguntas del test…', video: 'Preparando el vídeo…' }[tipo]
       + (prefsExamen().motor === 'local' && usadas.some((f) => f.tipo === 'captura' || f.tipo === 'captura-guardada' || /\.(jpe?g|png|webp)$/i.test(f.nombre)) ? ' (leyendo las fotos, tarda un poco)' : '');
     const pedido = {
         perfilId: S.perfil.id, tipo,
@@ -666,6 +668,7 @@ document.querySelectorAll('#pestanas .pestana').forEach((b) => { b.onclick = () 
           juegos: tipo === 'ejercicios' || tipo === 'examen' ? $('optJuegos').checked : false,
           materia: $('materia').value, indicaciones: $('indicaciones').value.trim(),
           ...(tipo === 'video' ? { duracion: $('durVideo').value } : {}),
+          ...(tipo === 'test' ? { numPreguntas: Number($('numTest').value), dificultad: $('difTest').value } : {}),
           ...(tipo === 'ejercicios' || tipo === 'examen' ? { numPreguntas: Number($('numPreg').value), dificultad: $('dificultad').value, tiposPregunta: $('tiposPreg').value } : {}),
         },
       };
@@ -695,13 +698,14 @@ async function trasGenerar(mat, tipo) {
   await cargarMateriales();
   verMaterial(mat);
   Sonidos.campana();
+  if (tipo === 'test') abrirTest(S.materiales.find((x) => x.id === mat.id) || mat);
   // Ejercicios online: se empiezan directamente en el ordenador.
   if (tipo === 'ejercicios' && (mat.datos.preguntas || []).length && !(S.acceso.muestra && !S.acceso.desbloqueado)) empezarQuiz(mat.datos.preguntas, $('optDesordenar').checked);
 }
 
 async function cargarMateriales() {
   S.materiales = await api.materiales.list(S.perfil.id);
-  const ic = { resumen: '📘', esquema: '🧭', ejercicios: '✏️', examen: '📝', paginas: '🖼️', video: '🎬' };
+  const ic = { resumen: '📘', esquema: '🧭', ejercicios: '✏️', examen: '📝', test: '✅', paginas: '🖼️', video: '🎬' };
   $('listaMateriales').innerHTML = S.materiales.length ? S.materiales.map((m) => {
     const ult = (m.resultados || []).slice(-1)[0];
     return `<li data-id="${m.id}" class="${S.material && S.material.id === m.id ? 'activo' : ''}"><span>${ic[m.tipo] || '📄'}</span><div class="info-mat">${esc(m.datos.titulo)}
@@ -728,6 +732,7 @@ function verMaterial(m) {
   const muestra = S.acceso && S.acceso.muestra && !S.acceso.desbloqueado;
   $('btnMejorar').hidden = muestra || !(m.tipo === 'resumen' || m.tipo === 'esquema') || m.motor === 'local';
   $('btnExamenOnline').hidden = !hayPreg;
+  $('btnExamenOnline').textContent = m.tipo === 'test' ? '✅ Hacer el test' : '🎯 Hacer los ejercicios en el ordenador';
   pintarVideo(m, muestra);
   $('expSol').parentElement.hidden = !hayPreg;
   // Páginas del libro: las imágenes se piden aparte (pueden ser muchas).
@@ -745,6 +750,7 @@ async function exportar(formato) {
   } catch (e) { alertaSimple('No se pudo exportar', msgError(e)); }
 }
 $('btnPDF').onclick = () => exportar('pdf');
+$('btnImprimir').onclick = () => abrirImprimir(S.material);
 $('btnMP4').onclick = async () => {
   try { await api.video.guardar(S.material.id); } catch (e) { alertaSimple('No se pudo guardar el vídeo', msgError(e)); }
 };
@@ -804,11 +810,13 @@ function guardarPrefs(p) { localStorage.setItem('examen:' + S.perfil.id, JSON.st
 function pintarPrefs() {
   const p = prefsExamen();
   $('numPreg').value = String(p.numPreguntas); $('dificultad').value = p.dificultad; $('tiposPreg').value = p.tiposPregunta || 'mezcla';
+  $('numTest').value = String(p.numTest || 40); $('difTest').value = p.dificultad;
   $('optInfantil').checked = !!p.infantil; $('optJuegos').checked = !!p.juegos;
   pintarMotor();
 }
 $('numPreg').onchange = () => guardarPrefs({ numPreguntas: Number($('numPreg').value) });
-$('dificultad').onchange = () => guardarPrefs({ dificultad: $('dificultad').value });
+$('numTest').onchange = () => guardarPrefs({ numTest: Number($('numTest').value) });
+[$('dificultad'), $('difTest')].forEach((d) => { d.onchange = () => { $('dificultad').value = d.value; $('difTest').value = d.value; guardarPrefs({ dificultad: d.value }); }; });
 $('tiposPreg').onchange = () => guardarPrefs({ tiposPregunta: $('tiposPreg').value });
 $('optInfantil').onchange = () => guardarPrefs({ infantil: $('optInfantil').checked });
 $('optJuegos').onchange = () => guardarPrefs({ juegos: $('optJuegos').checked });
@@ -845,7 +853,8 @@ function tic() {
 $('btnSaltarDescanso').onclick = () => { $('descanso').hidden = true; iniciarDescanso(); };
 
 // ======================= EXAMEN ONLINE =======================
-const Q = { preguntas: [], i: 0, intento: 0, puntos: 0, detalle: [] };
+// Q.test: { id, modo } cuando es un «Test online»; Q.elegidas: respuestas del modo examen.
+const Q = { preguntas: [], i: 0, intento: 0, puntos: 0, detalle: [], test: null, elegidas: [] };
 
 function normaliza(s) {
   return String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
@@ -861,7 +870,8 @@ function esCorrecta(p, resp) {
   return !Number.isNaN(num(r)) && validas.some((v) => !Number.isNaN(num(v)) && Math.abs(num(v) - num(r)) < 1e-9);
 }
 
-function empezarQuiz(preguntas, desordenar) {
+function empezarQuiz(preguntas, desordenar, test = null) {
+  Q.test = test; Q.elegidas = [];
   Q.preguntas = preguntas.slice();
   if (desordenar) Q.preguntas.sort(() => Math.random() - 0.5);
   Q.i = 0; Q.puntos = 0; Q.detalle = [];
@@ -872,6 +882,7 @@ function empezarQuiz(preguntas, desordenar) {
 // Configuración del examen online antes de empezar.
 $('btnExamenOnline').onclick = () => {
   const m = S.material;
+  if (m.tipo === 'test') { abrirTest(m); return; }
   const existentes = (m.datos.preguntas || []).length;
   const p = prefsExamen();
   const sel = (id, ops, v) => `<select id="${id}">${ops.map(([k, t]) => `<option value="${k}" ${String(k) === String(v) ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
@@ -931,10 +942,14 @@ $('btnExamenOnline').onclick = () => {
     } finally { $('cargando').hidden = true; }
   };
 };
-$('btnSalirQuiz').onclick = () => { speechSynthesis.cancel(); mostrar('principal'); };
+$('btnSalirQuiz').onclick = async () => {
+  speechSynthesis.cancel(); mostrar('principal');
+  if (Q.test) await refrescarMaterial(Q.test.id);
+};
 
 function pintarPregunta() {
   Q.intento = 0; Q.terminada = false;
+  if (Q.test && Q.test.modo === 'examen') { pintarPreguntaExamen(); return; }
   const p = Q.preguntas[Q.i];
   $('quizProgreso').firstElementChild.style.width = `${(Q.i / Q.preguntas.length) * 100}%`;
   const caja = $('quizCaja');
@@ -993,6 +1008,7 @@ function responder(p, resp, boton, ganchos = {}) {
   const fb = $('qFeedback');
   Q.intento += 1;
   const ok = ganchos.ok !== undefined ? ganchos.ok : esCorrecta(p, resp);
+  if (Q.test && Q.intento === 1) anotarTest(p, ok); // cuenta el primer intento
   if (ok) {
     Sonidos.acierto();
     const pts = Q.intento === 1 ? 1 : 0.5;
@@ -1187,16 +1203,21 @@ async function final() {
   const premios = (S.perfil.premios || []).filter((x) => nota >= x.minimo).sort((a, b) => b.minimo - a.minimo);
   const premio = premios[0];
   const sig = (S.perfil.premios || []).filter((x) => nota < x.minimo).sort((a, b) => a.minimo - b.minimo)[0];
-  await api.materiales.resultado(S.material.id, { nota, aciertos, total });
+  await api.materiales.resultado(Q.test ? Q.test.id : S.material.id, { nota, aciertos, total });
   $('quizCaja').innerHTML = `<div class="final">
     <div class="grande-emoji">${nota >= 9 ? '🏆' : nota >= 7 ? '🌟' : nota >= 5 ? '👍' : '💪'}</div>
     <div class="nota-final">${nota.toString().replace('.', ',')}</div>
     <p><b>${aciertos} de ${total}</b> bien. ${nota >= 9 ? '¡Espectacular!' : nota >= 7 ? '¡Muy buen trabajo!' : nota >= 5 ? '¡Aprobado! Sigue así.' : 'No pasa nada: repasa el resumen y vuelve a intentarlo.'}</p>
     ${premio ? `<div class="premio">🎁 ¡Has conseguido un premio!<br><b>${esc(premio.premio)}</b><br><small>Enséñaselo a tus padres.</small></div>`
     : sig ? `<div class="premio">🎯 Con un <b>${sig.minimo}</b> conseguirías: <b>${esc(sig.premio)}</b>. ¡Inténtalo otra vez!</div>` : ''}
-    <div class="botones" style="justify-content:center"><button class="btn sec" id="qRepetir">🔁 Repetir</button><button class="btn" id="qVolver">Volver</button></div></div>`;
-  $('qRepetir').onclick = () => empezarQuiz(Q.preguntas, true);
-  $('qVolver').onclick = async () => { await cargarMateriales(); mostrar('principal'); };
+    ${Q.test ? revisionTest() : ''}
+    <div class="botones" style="justify-content:center"><button class="btn sec" id="qRepetir">${Q.test ? '✅ Otro test' : '🔁 Repetir'}</button><button class="btn" id="qVolver">Volver</button></div></div>`;
+  $('qRepetir').onclick = async () => {
+    if (!Q.test) { empezarQuiz(Q.preguntas, true); return; }
+    const id = Q.test.id; await refrescarMaterial(id); mostrar('principal');
+    abrirTest(S.materiales.find((x) => x.id === id));
+  };
+  $('qVolver').onclick = async () => { if (Q.test) await refrescarMaterial(Q.test.id); else await cargarMateriales(); mostrar('principal'); };
 }
 
 speechSynthesis.getVoices();
@@ -1272,6 +1293,7 @@ async function abrirPro(pedido, alTerminar) {
   $('cargandoTexto').textContent = 'Preparando las instrucciones para Claude…'; $('cargando').hidden = false;
   try { p = await api.pro.preparar(pedido); } catch (e) { $('genError').textContent = msgError(e); return; } finally { $('cargando').hidden = true; }
   const n = p.archivos.length;
+  const auto = ['test', 'examen', 'ejercicios'].includes(pedido.tipo);
   const c = modal(`<h2>🤝 Con tu Claude Pro</h2>
     <ol class="pasos-pro">
       <li><b>✅ Ya he copiado las instrucciones</b> (${p.letras.toLocaleString('es-ES')} letras). <button class="btn sec peq" id="pCopiar">📋 Copiar otra vez</button></li>
@@ -1279,7 +1301,7 @@ async function abrirPro(pedido, alTerminar) {
         <small>Empieza un chat nuevo y pulsa <b>Ctrl+V</b> para pegar las instrucciones.</small></li>
       <li>${n ? `Arrastra al chat ${n === 1 ? 'este archivo' : `estos ${n} archivos`}: <button class="btn sec peq" id="pCarpeta">📂 Abrir la carpeta</button><br><small>${p.archivos.map(esc).join(' · ')}</small>` : 'No hay archivos que adjuntar: los apuntes ya van dentro de las instrucciones.'}</li>
       <li>Pulsa <b>Enviar</b> y espera a que Claude termine. Después pulsa el botón <b>Copiar</b> que aparece debajo de su respuesta.</li>
-      <li><button class="btn verde" id="pPegar">📋 Pegar la respuesta de Claude</button>
+      <li>${auto ? 'Vuelve a EstudIA: la respuesta entra sola. Si no, pulsa ' : ''}<button class="btn verde" id="pPegar">📋 Pegar la respuesta de Claude</button>
         <details id="pManual"><summary>o pégala aquí a mano</summary><textarea id="pTexto" rows="6" placeholder="Pega aquí la respuesta de Claude (Ctrl+V)"></textarea>
         <button class="btn sec peq" id="pUsar">Usar este texto</button></details></li>
     </ol>
@@ -1292,15 +1314,137 @@ async function abrirPro(pedido, alTerminar) {
   c.querySelector('#pWeb').onclick = () => api.pro.abrirClaude('web').catch(err);
   if (c.querySelector('#pCarpeta')) c.querySelector('#pCarpeta').onclick = () => api.pro.carpeta(p.id).catch(err);
   c.querySelector('#mNo').onclick = cerrarModal;
+  let importando = false;
   const importar = async (texto) => {
+    if (importando) return;
+    importando = true;
     c.querySelector('#mErr').textContent = '';
     if (pedido.tipo === 'video') { $('cargandoTexto').textContent = '🎬 Montando el vídeo…'; $('cargando').hidden = false; $('modal').hidden = true; }
     try {
       const mat = await api.pro.importar({ id: p.id, texto });
       cerrarModal();
       await alTerminar(mat);
-    } catch (e) { $('modal').hidden = false; err(e); } finally { $('cargando').hidden = true; }
+    } catch (e) { $('modal').hidden = false; err(e); } finally { importando = false; $('cargando').hidden = true; }
   };
+  // Al volver de Claude con la respuesta copiada, se usa sin tener que pulsar nada.
+  const boton = c.querySelector('#pPegar');
+  const alVolver = async () => {
+    if (!boton.isConnected) { window.removeEventListener('focus', alVolver); return; }
+    if (!importando && await api.pro.hayRespuesta(p.id)) importar(await api.pro.portapapeles());
+  };
+  if (auto) window.addEventListener('focus', alVolver);
   c.querySelector('#pPegar').onclick = async () => importar(await api.pro.portapapeles());
   c.querySelector('#pUsar').onclick = () => importar(c.querySelector('#pTexto').value);
+}
+
+// ======================= TEST ONLINE =======================
+// Un banco de preguntas por tema: el alumno entrena solo y la app recuerda qué falla.
+async function refrescarMaterial(id) {
+  await cargarMateriales();
+  const m = S.materiales.find((x) => x.id === id);
+  if (m && S.material && S.material.id === id) S.material = m;
+}
+
+function abrirTest(m) {
+  const preguntas = m.datos.preguntas || [];
+  const r = Entrenar.resumen(preguntas, m.progreso);
+  const pc = (n) => `${(n / r.total) * 100}%`;
+  const cant = [10, 20, 30].filter((n) => n < r.total);
+  const c = modal(`<h2>✅ ${esc(m.datos.titulo)}</h2>
+    <div class="avance"><i class="dominada" style="width:${pc(r.dominada)}"></i><i class="casi" style="width:${pc(r.casi)}"></i><i class="fallada" style="width:${pc(r.fallada)}"></i></div>
+    <p class="leyenda"><span class="dominada">${r.dominada} sabidas</span> <span class="casi">${r.casi} casi</span> <span class="fallada">${r.fallada} por repasar</span> <span class="nueva">${r.nueva} sin hacer</span></p>
+    <label class="modo-test"><input type="radio" name="tModo" value="practicar" checked> <b>💪 Practicar</b><small>Te corrige al momento y te explica cada fallo. Salen primero las que fallaste y las nuevas.</small></label>
+    <label class="modo-test"><input type="radio" name="tModo" value="examen"> <b>📝 Examen</b><small>Sin ayudas. La nota y las explicaciones salen al final.</small></label>
+    <label class="modo-test"><input type="radio" name="tModo" value="fallos" ${r.fallada ? '' : 'disabled'}> <b>🔁 Repasar mis fallos</b><small>${r.fallada ? `Solo las ${r.fallada} que tienes por repasar.` : 'Ahora mismo no tienes ninguna por repasar.'}</small></label>
+    <label>Cuántas preguntas<select id="tNum">${cant.map((n) => `<option value="${n}">${n}</option>`).join('')}<option value="0">Todas (${r.total})</option></select></label>
+    <div class="acciones"><button class="btn sec" id="tImprimir">🖨 Imprimir</button><span class="sep"></span>
+      <button class="btn sec" id="mNo">Cerrar</button><button class="btn verde" id="mSi">¡Empezar!</button></div>`);
+  c.querySelector('#mNo').onclick = cerrarModal;
+  c.querySelector('#tImprimir').onclick = () => abrirImprimir(m);
+  c.querySelector('#mSi').onclick = () => {
+    const modo = c.querySelector('input[name=tModo]:checked').value;
+    const idx = Entrenar.elegir(preguntas, m.progreso, { modo, cuantas: Number(c.querySelector('#tNum').value) });
+    cerrarModal();
+    empezarQuiz(idx.map((i) => ({ ...Entrenar.conOpcionesMezcladas(preguntas[i]), indice: i })), false, { id: m.id, modo });
+  };
+}
+
+function anotarTest(p, ok) { api.materiales.respuesta(Q.test.id, p.indice, ok).catch(() => {}); }
+
+// Modo examen: se puede ir atrás y cambiar la respuesta; se corrige al entregar.
+function pintarPreguntaExamen() {
+  const p = Q.preguntas[Q.i]; const ultima = Q.i + 1 === Q.preguntas.length;
+  const hechas = () => Q.preguntas.filter((_, i) => Q.elegidas[i] != null).length;
+  const barra = () => { $('quizProgreso').firstElementChild.style.width = `${(hechas() / Q.preguntas.length) * 100}%`; };
+  barra();
+  $('quizCaja').innerHTML = `<div class="num">Pregunta ${Q.i + 1} de ${Q.preguntas.length}</div>
+    <div class="enunciado">${esc(p.enunciado)}</div>
+    ${p.opciones.map((o, j) => `<button class="opcion ${Q.elegidas[Q.i] === o ? 'elegida' : ''}" data-op="${j}">${String.fromCharCode(65 + j)}) ${esc(o)}</button>`).join('')}
+    <div id="qFeedback"></div>
+    <div class="botones"><button class="btn sec" id="qAnterior" ${Q.i ? '' : 'disabled'}>⬅ Anterior</button><span class="sep"></span>
+      <button class="btn ${ultima ? 'verde' : ''}" id="qSiguiente">${ultima ? 'Entregar 🏁' : 'Siguiente ➜'}</button></div>`;
+  $('quizCaja').querySelectorAll('.opcion').forEach((b) => {
+    b.onclick = () => {
+      Q.elegidas[Q.i] = p.opciones[Number(b.dataset.op)]; barra();
+      $('quizCaja').querySelectorAll('.opcion').forEach((x) => x.classList.toggle('elegida', x === b));
+    };
+  });
+  $('qAnterior').onclick = () => { Q.i -= 1; pintarPregunta(); };
+  let avisado = false;
+  $('qSiguiente').onclick = () => {
+    if (!ultima) { Q.i += 1; pintarPregunta(); return; }
+    const faltan = Q.preguntas.length - hechas();
+    if (faltan && !avisado) {
+      avisado = true;
+      $('qFeedback').innerHTML = `<div class="feedback info">Te ${faltan === 1 ? 'queda 1 pregunta' : `quedan ${faltan} preguntas`} sin contestar. Puedes volver atrás o pulsar otra vez «Entregar».</div>`;
+      return;
+    }
+    entregarExamen();
+  };
+}
+
+function entregarExamen() {
+  Q.puntos = 0;
+  Q.detalle = Q.preguntas.map((p, i) => {
+    const ok = Q.elegidas[i] === p.respuesta_correcta;
+    if (ok) Q.puntos += 1;
+    anotarTest(p, ok);
+    return { ok };
+  });
+  final();
+}
+
+// Al terminar: las falladas, con la respuesta buena y su explicación.
+function revisionTest() {
+  const malas = Q.preguntas.map((p, i) => ({ p, i })).filter(({ i }) => !Q.detalle[i].ok);
+  if (!malas.length) return '';
+  const examen = Q.test.modo === 'examen';
+  return `<div class="revision"><h2>Repasa ${malas.length === 1 ? 'esta pregunta' : `estas ${malas.length} preguntas`}</h2>${malas.map(({ p, i }) => `<div class="fallo"><b>${esc(p.enunciado)}</b>
+    ${examen ? `<div class="mala">✖ ${Q.elegidas[i] == null ? 'Sin contestar' : esc(Q.elegidas[i])}</div>` : ''}<div class="buena">✔ ${esc(p.respuesta_correcta)}</div>
+    ${p.explicacion ? `<small>${esc(p.explicacion)}</small>` : ''}</div>`).join('')}</div>`;
+}
+
+// ---------- Imprimir ----------
+function abrirImprimir(m) {
+  const preguntas = m.datos.preguntas || [];
+  const esTest = m.tipo === 'test';
+  const fallos = esTest ? Entrenar.resumen(preguntas, m.progreso).fallada : 0;
+  const cant = esTest ? [10, 20, 30].filter((n) => n < preguntas.length) : [];
+  const c = modal(`<h2>🖨 Imprimir</h2><p><b>${esc(m.datos.titulo)}</b></p>
+    ${esTest ? `<label>Qué preguntas<select id="iCuales">${cant.map((n) => `<option value="${n}">${n} al azar</option>`).join('')}<option value="0">Todas (${preguntas.length})</option>${fallos ? `<option value="fallos">Solo las que tengo por repasar (${fallos})</option>` : ''}</select></label>
+    <label class="opcion-check"><input type="checkbox" id="iDos" checked> Dos columnas <small>(ahorra papel)</small></label>` : ''}
+    ${preguntas.length ? `<label class="opcion-check"><input type="checkbox" id="iSol" ${$('expSol').checked ? 'checked' : ''}> Con las soluciones <small>(en una hoja aparte, al final)</small></label>` : ''}
+    <label class="opcion-check"><input type="checkbox" id="iColor" ${$('expColor').checked ? 'checked' : ''}> En color</label>
+    <p class="error" id="mErr"></p>
+    <div class="acciones"><button class="btn sec" id="mNo">Cancelar</button><button class="btn sec" id="iPDF">⬇ Guardar en PDF</button><button class="btn" id="mSi">🖨 Imprimir</button></div>`);
+  const marcado = (id) => !!(c.querySelector(id) || {}).checked;
+  const pedido = () => {
+    const v = esTest ? c.querySelector('#iCuales').value : '0';
+    const indices = v === '0' ? null : Entrenar.elegir(preguntas, m.progreso, v === 'fallos' ? { modo: 'fallos', cuantas: 0 } : { modo: 'examen', cuantas: Number(v) });
+    return { materialId: m.id, color: marcado('#iColor'), conSoluciones: marcado('#iSol'), dosColumnas: marcado('#iDos'), indices };
+  };
+  const hacer = async (fn) => { try { if (await fn()) cerrarModal(); } catch (e) { c.querySelector('#mErr').textContent = msgError(e); } };
+  c.querySelector('#mNo').onclick = cerrarModal;
+  c.querySelector('#mSi').onclick = () => hacer(() => api.imprimir(pedido()));
+  c.querySelector('#iPDF').onclick = () => hacer(() => api.exportar({ ...pedido(), formato: 'pdf' }));
 }

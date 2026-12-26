@@ -9,6 +9,8 @@ App de estudio para **Windows 10 y 11**. El alumno adjunta sus apuntes (PDF, Wor
 - **Descansos** configurables (minutos de estudio y de descanso).
 - **Varios alumnos**, cada uno con su edad, curso, premios y descansos guardados.
 - **Interfaz infantil o juvenil** según la edad.
+- **✅ Test online (v0.12)**: de los apuntes sale, una sola vez, un banco de 20, 40 o 60 preguntas tipo test. Con él el alumno entrena solo las veces que quiera, sin gastar más: **practicar** (primero lo que falló y lo nuevo), **examen** (se corrige al entregar) o **repasar sus fallos**. La app recuerda cómo va en cada pregunta.
+- **🖨 Imprimir** cualquier material sin salir de la app; los tests, además, en dos columnas y con solo las preguntas que se elijan.
 - **🎬 Vídeos para estudiar (v0.10)**: a partir de los apuntes, un vídeo MP4 con animaciones sencillas (portada, listas, pasos de un proceso, comparaciones, vocabulario, «Recuerda» y una pregunta con cuenta atrás) y una **voz** que lo explica. Con IA, Claude escribe el guion; sin IA, se monta con el resumen automático. La voz incluida es gratis y funciona sin Internet; también se pueden usar las voces de Google (más naturales) con su clave.
 - **Clave del programa**: sin clave solo funciona el **modo muestra** (resúmenes y esquemas, 2 al día).
 
@@ -22,7 +24,7 @@ La app usa Claude (Anthropic). Los padres pegan su clave de la API en **Ajustes*
 Tercer botón del paso 2: **🤝 Mi Claude Pro**. Sirve para resúmenes, esquemas, ejercicios, exámenes y el guion de los vídeos, sin gastar saldo de la API:
 1. La app copia al portapapeles las mismas instrucciones que usa con la API y prepara una carpeta con los apuntes (si hay más de 20 fotos, las junta en un PDF).
 2. Se abre Claude (app de escritorio o claude.ai), se pega con Ctrl+V, se arrastran los archivos y se pulsa Enviar.
-3. Se pulsa «Copiar» en la respuesta de Claude y «📋 Pegar la respuesta de Claude» en EstudIA, que la convierte en un material normal.
+3. Se pulsa «Copiar» en la respuesta de Claude. En tests, ejercicios y exámenes, al volver a EstudIA la respuesta entra sola; en lo demás se pulsa «📋 Pegar la respuesta de Claude».
 
 La app **no maneja** la app de Claude: las condiciones de las cuentas Pro no permiten usarla con bots o scripts, así que es la persona quien pega y envía.
 

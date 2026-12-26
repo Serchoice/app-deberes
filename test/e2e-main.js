@@ -3,6 +3,7 @@ const { app, BrowserWindow } = require('electron');
 const fs = require('fs'); const os = require('os'); const path = require('path');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'estudia-e2e'));
 app.setPath('userData', dir);
+require('./aislar')(dir); // ni el portapapeles ni la carpeta Descargas de verdad
 const { Store } = require('../src/store');
 const s = new Store(dir); s.setClave('1234'); s.data.apiKey = 'sk-ant-prueba'; s.save();
 const p = s.upsertPerfil({ nombre: 'Lucía', edad: 10, premios: [{ minimo: 7, premio: 'Elegir la peli del sábado' }] });
@@ -36,7 +37,7 @@ app.whenReady().then(async () => {
   await wait(1500);
   const win = BrowserWindow.getAllWindows()[0];
   const js = (c) => win.webContents.executeJavaScript(c);
-  const shot = async (n) => fs.writeFileSync(path.join(out, n + '.png'), (await win.webContents.capturePage()).toPNG());
+  const shot = async (n) => { try { fs.writeFileSync(path.join(out, n + '.png'), (await win.webContents.capturePage()).toPNG()); } catch (e) { console.log('sin captura', n, e.message); } };
   try {
     await shot('1-acceso');
     await js(`document.getElementById('claveEntrar').value='1234'; document.getElementById('btnEntrar').click();`); await wait(800);

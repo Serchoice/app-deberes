@@ -31,6 +31,26 @@ async function exportarPDF(BrowserWindow, mat, opciones, destino) {
   return destino;
 }
 
+// Abre la ventana de impresión de Windows. Devuelve false si se cancela.
+async function imprimir(BrowserWindow, mat, opciones) {
+  const tmp = path.join(os.tmpdir(), `estudia-imprimir-${Date.now()}.html`);
+  fs.writeFileSync(tmp, Render.documentoImpresion(mat, opciones), 'utf8');
+  const win = new BrowserWindow({ show: false, webPreferences: { javascript: false, sandbox: true } });
+  try {
+    await win.loadFile(tmp);
+    return await new Promise((ok, mal) => {
+      win.webContents.print({ silent: false, printBackground: true, color: opciones.color !== false, pageSize: 'A4' }, (hecho, motivo) => {
+        if (hecho) ok(true);
+        else if (/cancel/i.test(motivo || '')) ok(false);
+        else mal(new Error('No se ha podido imprimir. Comprueba que la impresora está encendida y conectada, o guarda el PDF e imprímelo desde ahí.'));
+      });
+    });
+  } finally {
+    win.destroy();
+    fs.rmSync(tmp, { force: true });
+  }
+}
+
 // Markdown (resúmenes y esquemas nuevos) → párrafos y tablas de Word, con
 // títulos, negritas, cursivas, listas anidadas, tablas y recuadros «Recuerda».
 function markdownADocx(md, { t, AZUL, VERDE, NARANJA, color }) {
@@ -108,13 +128,13 @@ function construirDocx(mat, opciones = {}) {
   const bullet = (text, level = 0, o = {}) => new Paragraph({ bullet: { level }, children: [t(text, { size: 22, ...o })] });
   const parrafos = (txt) => String(txt || '').split(/\n+/).filter((x) => x.trim()).map((x) => p(x.trim()));
 
-  const nombres = { resumen: 'RESUMEN', esquema: 'ESQUEMA', ejercicios: 'HOJA DE EJERCICIOS', examen: 'EXAMEN', paginas: 'PÁGINAS DEL LIBRO' };
+  const nombres = { resumen: 'RESUMEN', esquema: 'ESQUEMA', ejercicios: 'HOJA DE EJERCICIOS', examen: 'EXAMEN', test: 'TEST', paginas: 'PÁGINAS DEL LIBRO' };
   const hijos = [
     new Paragraph({ children: [t(`${nombres[mat.tipo] || 'MATERIAL'}${d.materia ? ' · ' + d.materia.toUpperCase() : ''}`, { bold: true, size: 20, color: NARANJA })] }),
     new Paragraph({ heading: HeadingLevel.HEADING_1, children: [t(d.titulo || 'Material de estudio', { bold: true, size: 40, color: AZUL })] }),
   ];
   if (opciones.alumno) hijos.push(p(`Alumno/a: ${opciones.alumno}${d.nivel ? '   ·   ' + d.nivel : ''}`, { size: 20 }));
-  if (mat.tipo === 'examen') hijos.push(p('Fecha: ______________      Nota: ________', { size: 20 }));
+  if (mat.tipo === 'examen' || mat.tipo === 'test') hijos.push(p('Fecha: ______________      Nota: ________', { size: 20 }));
   hijos.push(...parrafos(d.introduccion));
   // Páginas del libro capturadas: una imagen por página, al ancho de la hoja.
   if (mat.tipo === 'paginas') {
@@ -128,8 +148,8 @@ function construirDocx(mat, opciones = {}) {
       hijos.push(new Paragraph({ alignment: AlignmentType.CENTER, children: [new ImageRun({ type: m[1] === 'png' ? 'png' : 'jpg', data: Buffer.from(m[2], 'base64'), transformation: { width: Math.round(ancho * f), height: Math.round(alto * f) } })] }));
     });
   }
-  const conPreguntas = mat.tipo === 'examen' || mat.tipo === 'ejercicios';
-  if ((d.lo_mas_importante || []).length && (!conPreguntas || opciones.conSoluciones)) {
+  const conPreguntas = mat.tipo === 'examen' || mat.tipo === 'ejercicios' || mat.tipo === 'test';
+  if ((d.lo_mas_importante || []).length && (!conPreguntas || (opciones.conSoluciones && mat.tipo !== 'test'))) {
     // Recuadro naranja (tabla de una celda) con lo esencial del tema.
     const borde = { style: BorderStyle.SINGLE, size: 18, color: NARANJA };
     hijos.push(new Table({
@@ -165,7 +185,7 @@ function construirDocx(mat, opciones = {}) {
   }
   const preguntas = d.preguntas || [];
   if (preguntas.length) {
-    hijos.push(h(mat.tipo === 'resumen' ? 'Repaso rápido' : mat.tipo === 'examen' ? 'Preguntas' : 'Ejercicios'));
+    hijos.push(h(mat.tipo === 'resumen' ? 'Repaso rápido' : mat.tipo === 'examen' || mat.tipo === 'test' ? 'Preguntas' : 'Ejercicios'));
     preguntas.forEach((q, i) => {
       const enun = q.tipo === 'pronunciacion' ? `Lee en voz alta: "${q.enunciado}"${q.pista ? ' (' + q.pista + ')' : ''}` : q.enunciado;
       hijos.push(new Paragraph({ spacing: { before: 160 }, keepNext: true, children: [t(`${i + 1}. `, { bold: true, size: 22, color: AZUL }), t(enun, { bold: true, size: 22 })] }));
@@ -198,7 +218,7 @@ function construirDocx(mat, opciones = {}) {
     if (opciones.conSoluciones) {
       hijos.push(new Paragraph({ children: [new PageBreak()] }), h('Soluciones'));
       preguntas.forEach((q, i) => hijos.push(new Paragraph({ spacing: { after: 80 }, children: [
-        t(`${i + 1}. ${q.respuesta_correcta}`, { bold: true, size: 20 }),
+        t(`${i + 1}. ${mat.tipo === 'test' ? Render.letraSolucion(q) : ''}${q.respuesta_correcta}`, { bold: true, size: 20 }),
         t(q.explicacion ? ` — ${q.explicacion}` : '', { size: 20 }),
       ] })));
     }
@@ -223,4 +243,4 @@ async function exportarDOCX(mat, opciones, destino) {
   return destino;
 }
 
-module.exports = { exportarPDF, exportarDOCX, construirDocx, markdownADocx };
+module.exports = { imprimir, exportarPDF, exportarDOCX, construirDocx, markdownADocx };

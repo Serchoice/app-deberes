@@ -84,6 +84,7 @@
           <button class="pestana" data-pestana="resumen" role="tab">📘 Resumen</button>
           <button class="pestana" data-pestana="esquema" role="tab">🧭 Esquema</button>
           <button class="pestana" data-pestana="ejercicios" role="tab">🎯 Ejercicios online</button>
+          <button class="pestana" data-pestana="test" role="tab">✅ Test online</button>
           <button class="pestana" data-pestana="examen" role="tab">📝 Examen</button>
           <button class="pestana" data-pestana="video" role="tab">🎬 Vídeo</button>
         </div>
@@ -102,6 +103,14 @@
               <option value="mezcla">Mezcla</option><option value="test">Solo tipo test</option><option value="escribir">Solo escribir la respuesta</option><option value="juegos">Solo juegos</option></select></label>
             <label class="opcion-check"><input type="checkbox" id="optJuegos"> 🎲 Incluir juegos <small>(unir, completar palabras, ordenar frases, sopa de letras)</small></label>
             <label class="opcion-check" id="filaDesordenar"><input type="checkbox" id="optDesordenar" checked> 🔀 Desordenar las preguntas</label>
+          </div>
+          <div id="opcionesTest" hidden>
+            <div class="fila">
+              <label style="flex:1">Preguntas del banco<select id="numTest">
+                <option value="20">20 (una página)</option><option value="40" selected>40 (un tema)</option><option value="60">60 (varios temas)</option></select></label>
+              <label style="flex:1">Dificultad<select id="difTest">
+                <option value="facil">Fácil</option><option value="normal" selected>Normal</option><option value="dificil">Difícil</option></select></label>
+            </div>
           </div>
           <div id="opcionesVideo" hidden>
             <label>Duración del vídeo<select id="durVideo">
@@ -130,6 +139,7 @@
             <label class="solo-completo"><input type="checkbox" id="expColor" checked> Color</label>
             <label class="solo-completo"><input type="checkbox" id="expSol"> Con soluciones</label>
             <button class="btn verde" id="btnMP4" title="Guardar el vídeo en MP4 para verlo en cualquier sitio" hidden>🎬 Guardar MP4</button>
+            <button class="btn sec" id="btnImprimir" title="Imprimir directamente en tu impresora">🖨 Imprimir</button>
             <button class="btn sec" id="btnPDF">⬇ PDF A4</button>
             <button class="btn sec" id="btnWord">⬇ Word A4</button>
             <button class="btn sec" id="btnBajar" title="Guardar varios documentos de una vez">📥 Descargar</button>
@@ -179,6 +189,7 @@
 <script src="../node_modules/marked/lib/marked.umd.js"></script>
 <script src="render.js"></script>
 <script src="sonidos.js"></script>
+<script src="entrenar.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

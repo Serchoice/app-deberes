@@ -5,9 +5,10 @@
 // condiciones de las cuentas Pro.
 const AI = require('./ai');
 const VG = require('./video-guion');
+const T = require('./test-online');
 
 const esDoc = (tipo) => tipo === 'resumen' || tipo === 'esquema';
-const NOMBRE = { resumen: 'un resumen', esquema: 'un esquema', ejercicios: 'una hoja de ejercicios', examen: 'un examen', video: 'el guion de un vídeo' };
+const NOMBRE = { resumen: 'un resumen', esquema: 'un esquema', ejercicios: 'una hoja de ejercicios', examen: 'un examen', test: 'un banco de preguntas tipo test', video: 'el guion de un vídeo' };
 
 const FORMATO_DOC = (tipo) => [
   'FORMATO DE LA RESPUESTA (muy importante: la app EstudIA lee tu respuesta automáticamente):',
@@ -52,6 +53,10 @@ function construirPrompt({ tipo, perfil, opciones = {}, archivos = [], textos = 
     instrucciones = VG.systemPromptGuion(perfil, opciones);
     pedido = VG.peticionGuion(opciones);
     formato = FORMATO_JSON(EJEMPLO_GUION);
+  } else if (tipo === 'test') {
+    instrucciones = AI.systemPromptTest(perfil);
+    pedido = AI.peticionTest(opciones);
+    formato = FORMATO_JSON(T.EJEMPLO, 'Escribe el banco ENTERO en una sola respuesta, sin parar a medias ni resumir. Recuerda: la primera opción es siempre la correcta.');
   } else if (esDoc(tipo)) {
     instrucciones = AI.systemPromptDoc(perfil, tipo).replace(/\nFormato de la respuesta:[^\n]*$/, '').replace(/ \(campo "contenido_markdown"\)/g, '');
     pedido = AI.peticion(tipo, perfil, opciones).replace(/ en Markdown en "contenido_markdown"\./, ' en Markdown.');
@@ -157,10 +162,17 @@ function parsearGuion(texto) {
   return VG.limpiarGuion(g);
 }
 
+function parsearTest(texto) {
+  const d = extraerJSON(texto);
+  if (!d || !Array.isArray(d.preguntas)) throw new Error('En la respuesta no encuentro las preguntas. Comprueba que has copiado la respuesta entera de Claude.');
+  return T.aDatos(d);
+}
+
 // Devuelve los datos del material (o el guion, si es un vídeo).
 function parsearRespuesta(tipo, texto) {
   if (!String(texto || '').trim()) throw new Error('No hay nada pegado. En Claude pulsa el botón «Copiar» de la respuesta y vuelve a intentarlo.');
   if (tipo === 'video') return parsearGuion(texto);
+  if (tipo === 'test') return parsearTest(texto);
   if (esDoc(tipo)) return parsearDoc(texto, tipo);
   return parsearPreguntas(texto);
 }

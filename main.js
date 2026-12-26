@@ -12,7 +12,7 @@ const { generarLocal } = require('./src/local');
 const { prepararJuegos } = require('./src/juegos');
 const conJuegos = (datos, opciones) => ({ ...datos, preguntas: prepararJuegos(datos.preguntas, { semilla: Date.now() & 0xffff, dificultad: opciones.dificultad }) });
 const leer = require('./src/leer');
-const { exportarPDF, exportarDOCX } = require('./src/export');
+const { exportarPDF, exportarDOCX, imprimir } = require('./src/export');
 const D = require('./src/destacados');
 const Correo = require('./src/correo');
 const { recortarMuestra } = require('./src/muestra');
@@ -641,6 +641,9 @@ function borrarMateriales(ids) {
 }
 ipcMain.handle('materiales:resultado', (_e, id, r) => { exigeEntrada(); store.addResultado(id, r); return true; });
 
+// Test online: se anota cada respuesta al momento (aunque el alumno salga a medias).
+ipcMain.handle('materiales:respuesta', (_e, id, i, ok) => { exigeCompleto(); return store.anotarRespuesta(id, i, ok); });
+
 ipcMain.handle('archivos:elegir', async () => {
   exigeEntrada();
   const r = await dialog.showOpenDialog(ventana, {
@@ -703,6 +706,13 @@ function recuperarFuente(f) {
   return { tipo: 'archivo', ruta: f.ruta, nombre: f.nombre, ...(destacados.length ? { destacados } : {}) };
 }
 
+// Test online: siempre preguntas con opciones, sin juegos. Si salen menos de las pedidas, se avisa.
+const opcionesDe = (tipo, opciones) => (tipo === 'test' ? { ...opciones, tiposPregunta: 'test', juegos: false } : opciones);
+function avisoTest(tipo, datos, opciones) {
+  const n = (datos.preguntas || []).length;
+  return tipo === 'test' && opciones.numPreguntas && n < opciones.numPreguntas ? { aviso: `De estos apuntes han salido ${n} preguntas distintas.` } : {};
+}
+
 async function generarYGuardar({ perfil, tipo, bloques, opciones, extra }) {
   let r;
   try {
@@ -720,6 +730,7 @@ async function generarYGuardar({ perfil, tipo, bloques, opciones, extra }) {
     muestra: estado.muestra || undefined,
     perfilId: perfil.id, tipo, datos, coste, tokens, medicion, modelo: medicion.modelo, materia: opciones.materia || datos.materia || '',
     config: { numPreguntas: opciones.numPreguntas || null, dificultad: opciones.dificultad || null, tiposPregunta: opciones.tiposPregunta || null },
+    ...avisoTest(tipo, datos, opciones),
     ...extra,
   });
 }
@@ -773,6 +784,7 @@ async function generarSinIA({ perfil, tipo, reales, opciones, extra, textosExtra
   if (estado.muestra) datos = recortarMuestra(datos);
   return store.addMaterial({ muestra: estado.muestra || undefined,
     perfilId: perfil.id, tipo, datos, coste: 0, motor: 'local', materia: opciones.materia || '',
+    ...avisoTest(tipo, datos, opciones),
     config: { numPreguntas: opciones.numPreguntas || null, dificultad: opciones.dificultad || null, tiposPregunta: opciones.tiposPregunta || null, infantil: !!opciones.infantil, juegos: !!opciones.juegos },
     ...extra,
   });
@@ -780,6 +792,7 @@ async function generarSinIA({ perfil, tipo, reales, opciones, extra, textosExtra
 
 ipcMain.handle('generar', async (_e, { perfilId, tipo, fuentes, opciones }) => {
   exigeEntrada();
+  opciones = opcionesDe(tipo, opciones);
   if (estado.muestra) {
     if (!TIPOS_MUESTRA.includes(tipo)) throw new Error('En el modo muestra solo se pueden hacer resúmenes y esquemas. Entra con la clave para usarlo todo.');
     if (opciones.motor !== 'local' && store.demoUsosRestantes(LIMITE_MUESTRA) <= 0) throw new Error('Has gastado los usos con IA de hoy del modo muestra. Usa «Sin IA» o entra con la clave.');
@@ -931,7 +944,7 @@ ipcMain.handle('voz:probar', async (_e, c = {}) => {
 // La app NO maneja la app de Claude: prepara las instrucciones y los archivos, y la
 // persona los pega en su Claude, pulsa Enviar y copia la respuesta de vuelta.
 const pedidosPro = new Map();
-const TIPOS_PRO = ['resumen', 'esquema', 'ejercicios', 'examen', 'video'];
+const TIPOS_PRO = ['resumen', 'esquema', 'ejercicios', 'examen', 'test', 'video'];
 const MAX_ADJUNTOS = 20; // claude.ai admite 20 archivos por mensaje
 
 // Las fotos y capturas se juntan en un PDF si hay demasiados archivos.
@@ -952,6 +965,7 @@ async function imagenesAPDF(imagenes, destino) {
 
 ipcMain.handle('pro:preparar', async (_e, { perfilId, tipo, fuentes, opciones = {} }) => {
   exigeEntrada();
+  opciones = opcionesDe(tipo, opciones);
   if (!TIPOS_PRO.includes(tipo)) throw new Error('Esto no se puede hacer con Claude Pro.');
   if (estado.muestra && !TIPOS_MUESTRA.includes(tipo)) throw new Error('En el modo muestra solo se pueden hacer resúmenes y esquemas. Entra con la clave para usarlo todo.');
   const perfil = store.listPerfiles().find((p) => p.id === perfilId);
@@ -1008,6 +1022,16 @@ ipcMain.handle('pro:preparar', async (_e, { perfilId, tipo, fuentes, opciones = 
 ipcMain.handle('pro:copiar', (_e, id) => { const p = pedidosPro.get(id); if (!p) throw new Error('Vuelve a empezar.'); clipboard.writeText(p.prompt); return true; });
 ipcMain.handle('pro:carpeta', (_e, id) => { const p = pedidosPro.get(id); if (p) shell.openPath(p.carpeta); return true; });
 ipcMain.handle('pro:portapapeles', () => { exigeEntrada(); return clipboard.readText(); });
+// ¿Lo que hay copiado es ya la respuesta de Claude a este pedido? Se mira al volver a EstudIA,
+// para no tener que pulsar «Pegar». Solo con preguntas: su formato no se confunde con otro texto.
+ipcMain.handle('pro:hayRespuesta', (_e, id) => {
+  exigeEntrada();
+  const p = pedidosPro.get(id);
+  if (!p || !['test', 'examen', 'ejercicios'].includes(p.tipo)) return false;
+  const texto = clipboard.readText();
+  if (!texto || texto.includes('=== CÓMO TIENES QUE TRABAJAR ===') || !/"preguntas"\s*:/.test(texto)) return false;
+  try { return !!Pro.parsearRespuesta(p.tipo, texto).preguntas.length; } catch (_) { return false; }
+});
 ipcMain.handle('pro:abrirClaude', async (_e, donde) => {
   if (donde === 'app') {
     try { await shell.openExternal('claude://claude.ai/new'); return 'app'; } catch (_) { /* sin la app de escritorio: se abre en el navegador */ }
@@ -1027,6 +1051,7 @@ ipcMain.handle('pro:importar', async (_e, { id, texto }) => {
     let datos = conJuegos(limpiar(resultado), p.opciones);
     if (estado.muestra) datos = recortarMuestra(datos);
     mat = store.addMaterial({ muestra: estado.muestra || undefined, perfilId: perfil.id, tipo: p.tipo, datos, coste: 0, motor: 'pro', materia: p.opciones.materia || datos.materia || '',
+      ...avisoTest(p.tipo, datos, p.opciones),
       config: { numPreguntas: p.opciones.numPreguntas || null, dificultad: p.opciones.dificultad || null, tiposPregunta: p.opciones.tiposPregunta || null, infantil: !!p.opciones.infantil, juegos: !!p.opciones.juegos },
       ...p.extra });
   }
@@ -1305,7 +1330,22 @@ ipcMain.handle('correo:enviar', async (_e, pedido) => {
   }
 });
 
-ipcMain.handle('exportar', async (_e, { materialId, formato, color, conSoluciones }) => {
+// Para imprimir solo una parte del banco de un test.
+function soloPreguntas(mat, indices) {
+  if (!Array.isArray(indices) || !indices.length) return mat;
+  return { ...mat, datos: { ...mat.datos, preguntas: indices.map((i) => mat.datos.preguntas[i]).filter(Boolean) } };
+}
+
+// Imprimir directamente: se abre la ventana de impresión de Windows.
+ipcMain.handle('imprimir', async (_e, { materialId, color, conSoluciones, dosColumnas, indices }) => {
+  exigeCompleto(); // el modo muestra no deja sacar documentos
+  const mat = store.getMaterial(materialId);
+  if (!mat) throw new Error('No encuentro ese material.');
+  const perfil = store.listPerfiles().find((p) => p.id === mat.perfilId);
+  return imprimir(BrowserWindow, soloPreguntas(conImagenes(mat), indices), { color, conSoluciones, dosColumnas, alumno: perfil && perfil.nombre });
+});
+
+ipcMain.handle('exportar', async (_e, { materialId, formato, color, conSoluciones, dosColumnas, indices }) => {
   exigeCompleto(); // el modo muestra no deja sacar documentos
   const mat = store.getMaterial(materialId);
   if (!mat) throw new Error('No encuentro ese material.');
@@ -1317,9 +1357,10 @@ ipcMain.handle('exportar', async (_e, { materialId, formato, color, conSolucione
     filters: [ext === 'pdf' ? { name: 'PDF', extensions: ['pdf'] } : { name: 'Word', extensions: ['docx'] }],
   });
   if (r.canceled || !r.filePath) return null;
-  const op = { color, conSoluciones, alumno: perfil && perfil.nombre, modoMuestra: estado.muestra };
-  if (ext === 'pdf') await exportarPDF(BrowserWindow, conImagenes(mat), op, r.filePath);
-  else await exportarDOCX(conImagenes(mat), op, r.filePath);
+  const op = { color, conSoluciones, dosColumnas, alumno: perfil && perfil.nombre, modoMuestra: estado.muestra };
+  const doc = soloPreguntas(conImagenes(mat), indices);
+  if (ext === 'pdf') await exportarPDF(BrowserWindow, doc, op, r.filePath);
+  else await exportarDOCX(doc, op, r.filePath);
   shell.showItemInFolder(r.filePath);
   return r.filePath;
 });

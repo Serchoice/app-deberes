@@ -585,7 +585,7 @@ function generarLocal({ textos, tipo, perfil = {}, opciones = {} }) {
   };
   datos.lo_mas_importante = loMasImportante(A, { infantil: !!opciones.infantil });
   const semilla = opciones.semilla || (Date.now() & 0xffff);
-  const n = Math.max(3, Math.min(30, Number(opciones.numPreguntas) || (tipo === 'examen' ? 10 : 12)));
+  const n = Math.max(3, Math.min(tipo === 'test' ? 60 : 30, Number(opciones.numPreguntas) || (tipo === 'examen' ? 10 : 12)));
   if (tipo === 'resumen') {
     datos.introduccion = opciones.infantil
       ? '¡Vamos a aprender! Aquí tienes lo más importante del tema, contado de forma sencilla. Léelo despacio.'
@@ -599,6 +599,10 @@ function generarLocal({ textos, tipo, perfil = {}, opciones = {} }) {
     datos.vocabulario = A.defs.slice(0, 8).map(({ termino, definicion }) => ({ termino, definicion }));
   } else {
     datos.preguntas = generarPreguntas(A, { numPreguntas: n, dificultad: opciones.dificultad, tiposPregunta: opciones.tiposPregunta, ingles, semilla, edad: perfil.edad, juegos: !!opciones.juegos });
+    if (tipo === 'test') { // solo preguntas con opciones y sin repetir
+      const vistas = new Set();
+      datos.preguntas = datos.preguntas.filter((p) => p.opciones.length >= 2 && !vistas.has(p.enunciado) && vistas.add(p.enunciado));
+    }
     if (!datos.preguntas.length) throw new Error('No he podido sacar preguntas de este texto. Prueba con más páginas o con el modo Con IA.');
   }
   return datos;

@@ -31,7 +31,7 @@
     return mdInst.parse(String(texto || ''));
   }
 
-  const NOMBRES = { resumen: 'Resumen', esquema: 'Esquema', ejercicios: 'Hoja de ejercicios', examen: 'Examen', paginas: 'Páginas del libro', video: 'Vídeo para estudiar' };
+  const NOMBRES = { resumen: 'Resumen', esquema: 'Esquema', ejercicios: 'Hoja de ejercicios', examen: 'Examen', test: 'Test', paginas: 'Páginas del libro', video: 'Vídeo para estudiar' };
 
   const ETIQ_JUEGO = { unir: '🔗 Unir', sopa_letras: '🔎 Sopa de letras', completar_palabra: '🔤 Completa la palabra', ordenar_frase: '🧩 Ordena la frase' };
 
@@ -71,9 +71,15 @@
     return `<li class="pregunta"><div class="enun">${enun}</div>${cuerpo}</li>`;
   }
 
-  function solucionesHTML(preguntas) {
+  // En los tests la solución lleva también la letra de la opción.
+  function letraSolucion(p) {
+    const j = (p.opciones || []).indexOf(p.respuesta_correcta);
+    return j >= 0 ? `${String.fromCharCode(97 + j)}) ` : '';
+  }
+
+  function solucionesHTML(preguntas, conLetra) {
     return `<section class="soluciones"><h2>Soluciones</h2><ol>${preguntas.map((p) =>
-      `<li><b>${esc(p.respuesta_correcta)}</b>${p.explicacion ? ` — ${esc(p.explicacion)}` : ''}</li>`).join('')}</ol></section>`;
+      `<li><b>${conLetra ? letraSolucion(p) : ''}${esc(p.respuesta_correcta)}</b>${p.explicacion ? ` — ${esc(p.explicacion)}` : ''}</li>`).join('')}</ol></section>`;
   }
 
   // opciones: { conSoluciones, alumno, modoMuestra }
@@ -84,14 +90,14 @@
     partes.push(`<header class="cab"><div><div class="tipo">${esc(NOMBRES[tipo] || 'Material')}${d.materia ? ' · ' + esc(d.materia) : ''}</div>
       <h1>${esc(d.titulo || 'Material de estudio')}</h1></div>
       <div class="datos">${opciones.alumno ? `Alumno/a: <b>${esc(opciones.alumno)}</b><br>` : ''}${d.nivel ? esc(d.nivel) + '<br>' : ''}
-      ${tipo === 'examen' ? 'Fecha: ____________<br>Nota: ______' : ''}</div></header>`);
+      ${tipo === 'examen' || tipo === 'test' ? 'Fecha: ____________<br>Nota: ______' : ''}</div></header>`);
 
     if (d.introduccion) partes.push(`<div class="intro">${parrafos(d.introduccion)}</div>`);
 
     // «Lo más importante»: en los exámenes y hojas de ejercicios impresas solo va
     // en la versión con soluciones (para no chivar respuestas).
-    const conPreguntas = tipo === 'examen' || tipo === 'ejercicios';
-    if ((d.lo_mas_importante || []).length && (!conPreguntas || opciones.conSoluciones || opciones.importante)) {
+    const conPreguntas = tipo === 'examen' || tipo === 'ejercicios' || tipo === 'test';
+    if ((d.lo_mas_importante || []).length && (!conPreguntas || (opciones.conSoluciones && tipo !== 'test') || opciones.importante)) {
       partes.push(`<section class="importante"><h3>⭐ Lo más importante</h3><ul>${d.lo_mas_importante.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></section>`);
     }
 
@@ -117,9 +123,9 @@
 
     const preguntas = d.preguntas || [];
     if (preguntas.length) {
-      const titulo = tipo === 'resumen' ? 'Repaso rápido' : tipo === 'examen' ? 'Preguntas' : 'Ejercicios';
-      partes.push(`<section class="preguntas"><h2>${titulo}</h2><ol>${preguntas.map((p, i) => preguntaHTML(p, i, true)).join('')}</ol></section>`);
-      if (opciones.conSoluciones) partes.push(solucionesHTML(preguntas));
+      const titulo = tipo === 'resumen' ? 'Repaso rápido' : tipo === 'examen' || tipo === 'test' ? 'Preguntas' : 'Ejercicios';
+      partes.push(`<section class="preguntas${opciones.dosColumnas ? ' dos-col' : ''}"><h2>${titulo}</h2><ol>${preguntas.map((p, i) => preguntaHTML(p, i, true)).join('')}</ol></section>`);
+      if (opciones.conSoluciones) partes.push(solucionesHTML(preguntas, tipo === 'test'));
     }
 
     if (d.consejo_final) partes.push(`<div class="consejo">💡 ${esc(d.consejo_final)}</div>`);
@@ -163,6 +169,7 @@
     dd { margin: 0; }
     .pregunta { margin-bottom: 10px; page-break-inside: avoid; }
     .enun { font-weight: 600; }
+    .dos-col ol { columns: 2; column-gap: 9mm; margin-top: 0; padding-left: 20px; font-size: 10.5pt; } .dos-col .pregunta { break-inside: avoid; }
     .opciones { list-style: none; padding-left: 8px; margin: 4px 0; }
     .casilla { display: inline-block; width: 11px; height: 11px; border: 1.5px solid #333; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
     .lineas { width: 95%; } .lineas div { border-bottom: 1px dotted #777; height: 22px; }
@@ -199,7 +206,7 @@
       <body class="${opciones.color === false ? 'bn' : ''}">${materialHTML(mat, opciones)}</body></html>`;
   }
 
-  const api = { mdAHtml, MARCA, materialHTML, documentoImpresion, esc, SELLO, NOMBRES };
+  const api = { mdAHtml, MARCA, materialHTML, documentoImpresion, letraSolucion, esc, SELLO, NOMBRES };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Render = api;
 })(this);

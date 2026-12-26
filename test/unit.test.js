@@ -501,3 +501,70 @@ test('Claude Pro: leer ejercicios y guion de vídeo en JSON, también con peque�
   const g = Pro.parsearRespuesta('video', JSON.stringify(require('./guion-ejemplo')));
   assert.equal(g.escenas[0].tipo, 'portada'); assert.ok(g.escenas.some((e) => e.tipo === 'pregunta'));
 });
+
+// ---------- v0.12: test online (banco de preguntas para entrenar) ----------
+const T = require('../src/test-online');
+const Entrenar = require('../renderer/entrenar');
+const R12 = require('../renderer/render');
+const bancoCompacto = { titulo: 'La energía', materia: 'Ciencias', lo_mas_importante: ['Produce cambios'], preguntas: [
+  { enunciado: '¿Qué es la energía?', opciones: ['Capacidad de producir cambios', 'Un tipo de roca', 'Un planeta', 'Un animal'], explicacion: 'Lo dice el tema.', pista: 'Cambios', apartado: 'Qué es' },
+  { enunciado: 'La energía se destruye.', opciones: ['Falso', 'Verdadero'], explicacion: 'Se transforma.', pista: '', apartado: 'Qué es' },
+  { enunciado: '¿Qué es la energía?', opciones: ['Capacidad de producir cambios', 'Otra cosa'], explicacion: '', pista: '', apartado: '' },
+  { enunciado: 'Sin opciones', opciones: ['una'], explicacion: '', pista: '', apartado: '' },
+] };
+
+test('test online: el formato compacto se convierte en preguntas y la correcta no queda siempre la primera', () => {
+  const p = T.aPreguntas(bancoCompacto.preguntas);
+  assert.equal(p.length, 2, 'fuera la repetida y la que no tiene opciones');
+  assert.equal(p[0].respuesta_correcta, 'Capacidad de producir cambios'); assert.ok(p[0].opciones.includes(p[0].respuesta_correcta));
+  assert.equal(p[1].tipo, 'verdadero_falso'); assert.deepEqual(p[1].opciones, ['Verdadero', 'Falso']); assert.equal(p[1].respuesta_correcta, 'Falso');
+  const pos = new Set(); for (let i = 0; i < 60; i++) pos.add(T.aPreguntas(bancoCompacto.preguntas)[0].opciones.indexOf('Capacidad de producir cambios'));
+  assert.equal(pos.size, 4);
+  // Si llega con "respuesta_correcta" (formato de los exámenes) también vale; signos y decimales no se confunden.
+  assert.equal(T.aPreguntas([{ enunciado: '2-5', opciones: ['3', '-3'], respuesta_correcta: '-3' }])[0].respuesta_correcta, '-3');
+  assert.throws(() => T.aDatos({ preguntas: [] }), /incompletas/);
+});
+
+test('test online: con Claude Pro pide el banco entero y lee la respuesta', () => {
+  const r = Pro.construirPrompt({ tipo: 'test', perfil: perfilPro, opciones: { numPreguntas: 40, dificultad: 'dificil' }, archivos: ['tema.pdf'] });
+  assert.match(r, /EXACTAMENTE 40 preguntas/); assert.match(r, /LA PRIMERA ES SIEMPRE LA CORRECTA/); assert.match(r, /DIFÍCIL/); assert.doesNotMatch(r, /sopa_letras/);
+  const d = Pro.parsearRespuesta('test', '```json\n' + JSON.stringify(bancoCompacto) + '\n```');
+  assert.equal(d.titulo, 'La energía'); assert.equal(d.preguntas.length, 2);
+  assert.throws(() => Pro.parsearRespuesta('test', '```json\n{"titulo":"x","preguntas":[{"enun'), /incompleta o cortada/);
+});
+
+test('test online: sin IA solo salen preguntas con opciones y sin repetir', () => {
+  const texto = fs.readFileSync(path.join(__dirname, 'texto-ejemplo.txt'), 'utf8');
+  const { generarLocal } = require('../src/local');
+  const d = generarLocal({ textos: [{ nombre: 'x', texto }], tipo: 'test', perfil: { edad: 10 }, opciones: { numPreguntas: 40, tiposPregunta: 'test', semilla: 7 } });
+  assert.ok(d.preguntas.length >= 5, `${d.preguntas.length}`);
+  assert.ok(d.preguntas.every((p) => ['opcion_multiple', 'verdadero_falso'].includes(p.tipo) && p.opciones.includes(p.respuesta_correcta)));
+  assert.equal(new Set(d.preguntas.map((p) => p.enunciado)).size, d.preguntas.length);
+});
+
+test('test online: primero las falladas y las nuevas, y se da por sabida con dos aciertos seguidos', () => {
+  const banco = Array.from({ length: 10 }, (_, i) => ({ enunciado: `P${i}` }));
+  let g = {};
+  g = Entrenar.anotar(g, 0, false, 1);
+  for (const i of [1, 2, 3]) { g = Entrenar.anotar(g, i, true, 2); g = Entrenar.anotar(g, i, true, 3); }
+  g = Entrenar.anotar(g, 4, true, 4);
+  assert.deepEqual(Entrenar.resumen(banco, g), { total: 10, nueva: 5, fallada: 1, casi: 1, dominada: 3 });
+  assert.deepEqual(Entrenar.elegir(banco, g, { cuantas: 6 }).sort(), [0, 5, 6, 7, 8, 9]);
+  assert.deepEqual(Entrenar.elegir(banco, g, { modo: 'fallos', cuantas: 0 }), [0]);
+  assert.equal(new Set(Entrenar.elegir(banco, g, { modo: 'examen', cuantas: 0 })).size, 10);
+  g = Entrenar.anotar(g, 1, false, 5);
+  assert.equal(Entrenar.estadoDe(g[1]), 'fallada');
+});
+
+test('test online: el progreso se guarda, y las soluciones impresas llevan la letra', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'test12')); const st = new Store(dir);
+  const m = st.addMaterial({ perfilId: 'a', tipo: 'test', datos: T.aDatos(bancoCompacto) });
+  st.anotarRespuesta(m.id, 0, true); assert.equal(st.anotarRespuesta(m.id, 99, true), null);
+  assert.equal(new Store(dir).getMaterial(m.id).progreso[0].r, 1);
+  const p = m.datos.preguntas[0]; const letra = 'abcd'[p.opciones.indexOf(p.respuesta_correcta)];
+  const con = R12.documentoImpresion(m, { conSoluciones: true, dosColumnas: true });
+  assert.doesNotMatch(con, /Produce cambios/, 'la hoja de preguntas no da pistas');
+  assert.match(con, new RegExp(`<b>${letra}\\) Capacidad de producir cambios</b>`));
+  const sin = R12.documentoImpresion(m, {});
+  assert.doesNotMatch(sin, /Soluciones|Produce cambios/); assert.match(sin, /Nota: ______/);
+});

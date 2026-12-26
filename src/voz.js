@@ -175,7 +175,13 @@ async function ponerVoz(frases, { motor = 'piper', dirRecursos, clave, voz, onFr
     }
     const trozos = archivos.map((a) => { const muestras = leerWav(fs.readFileSync(a)); return { muestras, segundos: muestras.length / FRECUENCIA }; });
     return { trozos, motor: usado, aviso, caracteres: frases.reduce((n, f) => n + f.length, 0) };
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { borrarTemporal(dir); }
 }
 
-module.exports = { ponerVoz, leerWav, escribirWav, mezclar, remuestrear, rutasPiper, VOCES_GOOGLE, FRECUENCIA, sintetizarGoogle };
+// En Windows el antivirus puede tener abierto un temporal un momento: se reintenta y, si no
+// se deja borrar, no se estropea por eso un vídeo que ya está hecho.
+function borrarTemporal(dir) {
+  try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch (_) { /* lo limpia Windows */ }
+}
+
+module.exports = { borrarTemporal, ponerVoz, leerWav, escribirWav, mezclar, remuestrear, rutasPiper, VOCES_GOOGLE, FRECUENCIA, sintetizarGoogle };

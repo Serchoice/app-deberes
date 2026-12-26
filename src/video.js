@@ -106,7 +106,7 @@ async function crearVideo({ BrowserWindow, guion, salida, voz = {}, marca = 'Est
     fs.mkdirSync(path.dirname(salida), { recursive: true });
     await codificar({ BrowserWindow, guion, linea, wav, salida, marca,
       onProgreso: (p) => onProgreso({ fase: 'imagen', texto: `Montando el vídeo… ${Math.round(p * 100)} %`, pct: p }) });
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { Voz.borrarTemporal(dir); }
   // Imagen de portada para el reproductor (un fotograma con el título ya dibujado).
   await new Promise((res) => {
     const p = spawn(rutaFfmpeg(), ['-y', '-loglevel', 'error', '-ss', '2', '-i', salida, '-frames:v', '1', '-q:v', '4', `${salida}.jpg`], { windowsHide: true });

@@ -4,6 +4,8 @@
 const SDK = require('@anthropic-ai/sdk');
 const Anthropic = SDK.default || SDK.Anthropic || SDK;
 
+const T = require('./test-online');
+
 const MODELO = 'claude-opus-5-5';
 
 // Precios en dólares por millón de tokens (tarifa pública de Anthropic, dic. 2026).
@@ -91,6 +93,14 @@ const ESQUEMA_MEJORA = obj({
   explicacion: str,
 });
 
+// Test online: banco de preguntas en formato compacto (ver src/test-online.js).
+const ESQUEMA_TEST = obj({
+  titulo: str,
+  materia: str,
+  lo_mas_importante: arr(str),
+  preguntas: arr(obj({ enunciado: str, opciones: arr(str), explicacion: str, pista: str, apartado: str })),
+});
+
 // Nivel de razonamiento («effort»). Opus 5.5 siempre razona; esto regula cuánto.
 const ESFUERZOS = ['medium', 'high', 'xhigh'];
 const ESFUERZO_DEF = 'high';
@@ -150,6 +160,21 @@ const REGLAS_DOC = {
 function systemPromptDoc(perfil, tipo) {
   return [...BASE, lenguaje(perfil), ...IMPORTANTE, ...REGLAS_DOC[tipo],
     'Formato de la respuesta: rellena el JSON del esquema; el resumen o esquema completo va en "contenido_markdown".'].join('\n');
+}
+
+function systemPromptTest(perfil) {
+  return [...BASE, lenguaje(perfil), ...IMPORTANTE, ...T.REGLAS].join('\n');
+}
+
+function peticionTest(opciones) {
+  const n = T.numBanco(opciones.numPreguntas);
+  return [
+    `Con el material adjunto, prepara un BANCO DE ${n} PREGUNTAS TIPO TEST para que el alumno entrene en el ordenador.`,
+    opciones.materia ? `Materia: ${opciones.materia}.` : '',
+    opciones.indicaciones ? `Indicaciones del alumno o de sus padres: ${opciones.indicaciones}` : '',
+    `Tiene que haber EXACTAMENTE ${n} preguntas distintas en "preguntas". Si el material es corto, pregunta por detalles, ejemplos y aplicaciones, sin inventar contenido.`,
+    DIFICULTAD[opciones.dificultad] || DIFICULTAD.normal,
+  ].filter(Boolean).join('\n');
 }
 
 function systemPrompt(perfil) {
@@ -258,14 +283,20 @@ async function generarMaterial({ apiKey, perfil, tipo, bloques, opciones = {} })
   const client = crearCliente(apiKey);
   const effort = ESFUERZOS.includes(opciones.esfuerzo) ? opciones.esfuerzo : ESFUERZO_DEF;
   const doc = esDoc(tipo);
+  const test = tipo === 'test';
   const body = {
     model: MODELO,
     max_tokens: MAX_TOKENS,
-    system: doc ? systemPromptDoc(perfil, tipo) : systemPrompt(perfil),
-    output_config: { effort, format: { type: 'json_schema', schema: doc ? ESQUEMA_DOC : ESQUEMA } },
-    messages: [{ role: 'user', content: [...bloques, { type: 'text', text: peticion(tipo, perfil, opciones) }] }],
+    system: doc ? systemPromptDoc(perfil, tipo) : test ? systemPromptTest(perfil) : systemPrompt(perfil),
+    output_config: { effort, format: { type: 'json_schema', schema: doc ? ESQUEMA_DOC : test ? ESQUEMA_TEST : ESQUEMA } },
+    messages: [{ role: 'user', content: [...bloques, { type: 'text', text: test ? peticionTest(opciones) : peticion(tipo, perfil, opciones) }] }],
   };
   const r = await pedirJSON(client, body);
+  if (test) {
+    let datos;
+    try { datos = T.aDatos({ ...r.datos, nivel: perfil.curso }); } catch (e) { throw Object.assign(e, { coste: r.coste }); }
+    return { ...r, datos: limpiar(datos) };
+  }
   return { ...r, datos: limpiar(r.datos) };
 }
 
@@ -409,5 +440,5 @@ function traducirError(e) {
 
 module.exports = {
   numPreguntas, generarMaterial, generarGuion, mejorarMaterial, aplicarCambios, comprobarModelo, costeDeUso, PRECIOS, ESQUEMA, ESQUEMA_DOC, ESQUEMA_MEJORA,
-  systemPrompt, systemPromptDoc, peticion, normaliza, limpiar, MODELO, ESFUERZOS, ESFUERZO_DEF, MAX_TOKENS,
+  systemPrompt, systemPromptDoc, systemPromptTest, peticion, peticionTest, ESQUEMA_TEST, normaliza, limpiar, MODELO, ESFUERZOS, ESFUERZO_DEF, MAX_TOKENS,
 };

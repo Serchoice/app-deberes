@@ -5,6 +5,8 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
+const { anotar } = require('../renderer/entrenar');
+
 const DEFAULTS = {
   version: 1,
   claveHash: null, // { salt, hash } con scrypt
@@ -207,6 +209,15 @@ class Store {
   anotarConsumo(e) {
     this.data.consumo = [...(this.data.consumo || []), { fecha: new Date().toISOString(), ...e }].slice(-300);
     this.save();
+  }
+
+  // Test online: aciertos y fallos de cada pregunta del banco.
+  anotarRespuesta(materialId, i, ok) {
+    const m = this.getMaterial(materialId);
+    if (!m || !((m.datos.preguntas || [])[i])) return null;
+    m.progreso = anotar(m.progreso || {}, i, !!ok);
+    this.save();
+    return m.progreso;
   }
 
   addResultado(materialId, resultado) {
